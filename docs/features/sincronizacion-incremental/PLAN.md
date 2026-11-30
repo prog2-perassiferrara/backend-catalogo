@@ -1,5 +1,7 @@
 # PLAN: Incorporar incrementos y recuperar discontinuidades
 
+**Configuración vigente (2026-11-29).** Spring Boot configura Kafka y Redis con la asignación cargada por entorno. El monitor habilita `@KafkaListener` después de disponer de copia y acceso técnico. Esto sustituye la construcción dinámica descrita en este plan. Se conservan la comprobación periódica, el ACK posterior al commit y la recuperación por snapshot. [Arquitectura vigente](../../ARQUITECTURA.md#sincronización-idempotencia-y-recuperación)
+
 **SPEC de referencia:** [SPEC.md](SPEC.md)
 **Versión de la spec revisada:** aprobada por el usuario el 2026-10-19.
 **Estado:** Aprobado <!-- Borrador | En revisión | Aprobado -->

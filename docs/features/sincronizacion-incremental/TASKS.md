@@ -163,6 +163,8 @@ No se cambiaron nombres ni se crearon topics centrales.
 
 ## Cierre
 
+**Verificación local (2026-11-29).** `mvn -o -B verify` completó 464 pruebas, sin fallos ni omisiones. Incluye recepción Kafka con ACK manual, aplicación incremental, comprobación y recuperación con proveedores locales. Compose validó con las variables de conexión de prueba.
+
 **Estado:** 10/10 CA verificados en entornos aislados. La sincronización incremental fue comprobada contra cátedra.
 
 | CA | Estado | Evidencia |

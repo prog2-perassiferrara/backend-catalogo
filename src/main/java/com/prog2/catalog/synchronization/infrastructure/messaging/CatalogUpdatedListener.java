@@ -2,6 +2,7 @@ package com.prog2.catalog.synchronization.infrastructure.messaging;
 
 import java.time.*;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.springframework.kafka.annotation.KafkaListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.listener.AcknowledgingMessageListener;
@@ -14,6 +15,7 @@ import com.prog2.catalog.synchronization.infrastructure.messaging.dto.CatalogUpd
 
 /** Adapter de entrada: valida el mensaje, delega CU-02 y confirma solo un reconocimiento durable. */
 public class CatalogUpdatedListener implements AcknowledgingMessageListener<String, String> {
+    public static final String ID = "catalog-updates";
     private static final Logger LOGGER = LoggerFactory.getLogger(CatalogUpdatedListener.class);
     private final UpdateCatalogUseCase updates;
     private final JsonMapper json;
@@ -28,6 +30,7 @@ public class CatalogUpdatedListener implements AcknowledgingMessageListener<Stri
     }
 
     @Override
+    @KafkaListener(id = ID, idIsGroup = false, topics = "${CATALOG_KAFKA_TOPIC}", autoStartup = "false")
     public void onMessage(ConsumerRecord<String, String> message, Acknowledgment acknowledgment) {
         CatalogNotification notification = parse(message.value());
         CatalogUpdateResult result = notification == null

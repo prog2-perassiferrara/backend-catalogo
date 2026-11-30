@@ -48,6 +48,12 @@ cp .env.example .env
 | `CATEDRA_USERNAME` | Usuario de la cuenta técnica registrada manualmente (1 a 254 caracteres). |
 | `CATEDRA_PASSWORD` | Contraseña técnica (4 a 100 caracteres). |
 | `CATEDRA_GROUP_ID` | Identificador normalizado asignado a la cuenta, de 3 a 100 caracteres. |
+| `KAFKA_BOOTSTRAP_SERVERS` | Brokers indicados en `kafkaBootstrapServers` de la asignación. |
+| `KAFKA_CONSUMER_GROUP` | Grupo indicado en `kafkaConsumerGroupId`. |
+| `CATALOG_KAFKA_TOPIC` | Topic indicado en `kafkaCatalogTopic`. |
+| `CATALOG_REDIS_HOST`, `CATALOG_REDIS_PORT` | Host y puerto indicados en `redisHost` y `redisPort`. |
+| `CATALOG_REDIS_USERNAME`, `CATALOG_REDIS_PASSWORD` | Credenciales indicadas en `redisUsername` y `redisPassword`. |
+| `CATALOG_REDIS_NAMESPACE` | Namespace de lectura indicado en `redisReadNamespace`. |
 | `JWT_PUBLIC_KEY_PATH` | Ruta del host al archivo PEM X.509 de pública RSA de Turnos, obligatoria, de al menos 2048 bits. Compose la monta como solo lectura. |
 | `CORS_ALLOWED_ORIGINS` | Opcional: orígenes HTTP/HTTPS separados por comas, sin rutas, comodines ni credenciales. Vacío por defecto. |
 
@@ -183,8 +189,9 @@ lo rechaza con 401, se invalida el acceso sin renovar automáticamente. No se
 comprueba la firma al leer `exp`; cátedra valida el token en sus APIs.
 
 El JWT se comparte con Turnos mediante el endpoint protegido descrito abajo.
-La configuración adquirida se usa para los clientes Redis y Kafka. Obtenerla no
-demuestra que esas conexiones estén disponibles; los fallos se diagnostican aparte.
+La configuración que devuelve cátedra acredita el aprovisionamiento y permite
+completar las variables de Kafka y Redis antes de arrancar. La conectividad de
+esos servicios se comprueba durante la sincronización.
 
 ## Carga completa del catálogo
 
@@ -217,9 +224,10 @@ Los horarios usan `LocalTime` y JDBC directo, sin convertirlos según la zona de
 
 ## Incrementos y recuperación
 
-Con copia confirmada y acceso técnico utilizable, se crean los clientes con los
-hosts, credenciales, topic y consumer group adquiridos. No se necesitan nuevas
-variables de entorno ni desplegar Redis/Kafka centrales en el Compose propio.
+Spring Boot configura Kafka y Redis con las variables de entorno. Con copia
+confirmada y acceso técnico utilizable, el monitor habilita el consumidor
+`@KafkaListener` y comprueba la publicación en Redis. Redis y Kafka son servicios
+de cátedra y quedan fuera del Compose propio.
 
 Kafka notifica `CatalogUpdated`; Redis aporta versiones, IDs afectados y entidades.
 Si la copia está en 7 y Redis en 10, se verifican los cambios 8, 9 y 10 y se guarda
@@ -514,7 +522,8 @@ docker compose up -d mysql
 ```
 
 Configurar en el IDE las variables `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`,
-`DB_PORT`, `APP_PORT`, las cuatro variables `CATEDRA_*`, `JWT_PUBLIC_KEY_PATH`
+`DB_PORT`, `APP_PORT`, las cuatro variables `CATEDRA_*`, las variables de Kafka
+y Redis, `JWT_PUBLIC_KEY_PATH`
 y, si corresponde, `CORS_ALLOWED_ORIGINS` de la tabla.
 Ejecutar `com.prog2.catalog.CatalogApplication` con JDK 25.
 No pasar `MYSQL_ROOT_PASSWORD` al backend. Si el servicio `catalog` de Compose ya

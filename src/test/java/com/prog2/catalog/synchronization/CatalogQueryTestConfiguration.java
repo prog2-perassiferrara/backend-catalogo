@@ -37,7 +37,7 @@ import com.prog2.catalog.security.JwtTestTokens;
         TransactionalCatalogUpdateWriter.class, JpaCatalogUpdateAdapter.class,
         TransactionalCatalogQueryReader.class, JpaCatalogQueryAdapter.class, CatalogSnapshotPersistenceMapper.class,
         InMemoryIntegrationSessionAdapter.class, GetTechnicalTokenUseCaseImpl.class,
-        GetIntegrationConfigurationUseCaseImpl.class, InvalidateTechnicalAccessUseCaseImpl.class,
+        InvalidateTechnicalAccessUseCaseImpl.class,
         IntegrationTechnicalAccessAdapter.class, IntegrationTokenController.class,
         SecurityConfiguration.class, CatalogQueryController.class, CatalogQueryDtoMapper.class,
         CatalogSearchController.class, CatalogSearchDtoMapper.class,

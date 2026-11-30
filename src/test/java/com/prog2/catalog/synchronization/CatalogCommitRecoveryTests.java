@@ -24,7 +24,6 @@ import com.prog2.catalog.synchronization.application.usecases.*;
 import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
 import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
 import com.prog2.catalog.synchronization.domain.enums.*;
-import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.domain.ports.in.RecoverCatalogUseCase;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 
@@ -79,10 +78,7 @@ class CatalogCommitRecoveryTests {
         when(clock.instant()).thenReturn(SnapshotFixtures.TIME);
         var useCase = updates(changes, clock);
         var clients = mock(CatalogRemoteClients.class);
-        var settings = mock(CatalogConnectionSettingsGateway.class);
-        when(settings.getSettings()).thenReturn(new CatalogConnectionSettings("127.0.0.1", 6379,
-                "fictional-user", "fictional-redis-secret", "fictional:catalog",
-                "127.0.0.1:9092", "fictional-group", "fictional-topic"));
+        var settings = mock(TechnicalAccessGateway.class);
         var scheduler = mock(ScheduledExecutorService.class);
         try (var monitor = new CatalogSynchronizationMonitor(clients, settings, snapshots, useCase, scheduler, Duration.ofSeconds(30))) {
             monitor.start();

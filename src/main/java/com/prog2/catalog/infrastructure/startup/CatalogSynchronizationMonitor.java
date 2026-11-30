@@ -8,7 +8,6 @@ import org.slf4j.LoggerFactory;
 import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
 import com.prog2.catalog.synchronization.domain.enums.SnapshotFailureKind;
 import com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException;
-import com.prog2.catalog.synchronization.domain.model.CatalogConnectionSettings;
 import com.prog2.catalog.synchronization.domain.ports.in.UpdateCatalogUseCase;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 
@@ -17,7 +16,7 @@ import com.prog2.catalog.synchronization.domain.ports.out.*;
 public class CatalogSynchronizationMonitor implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(CatalogSynchronizationMonitor.class);
     private final CatalogRemoteClients clients;
-    private final CatalogConnectionSettingsGateway settings;
+    private final TechnicalAccessGateway access;
     private final CatalogSnapshotRepository snapshots;
     private final UpdateCatalogUseCase updates;
     private final ScheduledExecutorService scheduler;
@@ -33,8 +32,8 @@ public class CatalogSynchronizationMonitor implements AutoCloseable {
     private void check() {
         try {
             if (!snapshots.getState().hasCopy()) { return; }
-            var configuration = settings.getSettings();
-            startClients(configuration);
+            access.getToken();
+            startConsumer();
             var result = updates.check();
             LOGGER.info("Catalog tracking: {} ({})", result.phase(), result.safeDiagnostic());
             if (result.failureKind() == SnapshotFailureKind.TERMINAL || result.failureKind() == SnapshotFailureKind.UNAUTHORIZED) {
@@ -52,8 +51,8 @@ public class CatalogSynchronizationMonitor implements AutoCloseable {
         }
     }
 
-    private void startClients(CatalogConnectionSettings configuration) {
-        try { clients.start(configuration, updates); }
+    private void startConsumer() {
+        try { clients.start(); }
         catch (RuntimeException _) {
             // El arranque de Kafka no debe impedir comprobar Redis si este ya está preparado.
             LOGGER.warn("CATALOG_REMOTE_CLIENT_START_UNAVAILABLE");

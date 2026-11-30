@@ -5,12 +5,9 @@ import org.springframework.stereotype.Component;
 import com.prog2.catalog.integration.application.exception.IntegrationUnavailableException;
 import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
 import com.prog2.catalog.integration.domain.ports.in.InvalidateTechnicalAccessUseCase;
-import com.prog2.catalog.integration.domain.ports.in.GetIntegrationConfigurationUseCase;
 import com.prog2.catalog.synchronization.domain.enums.SnapshotFailureKind;
 import com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException;
 import com.prog2.catalog.synchronization.domain.ports.out.TechnicalAccessGateway;
-import com.prog2.catalog.synchronization.domain.ports.out.CatalogConnectionSettingsGateway;
-import com.prog2.catalog.synchronization.domain.model.CatalogConnectionSettings;
 
 /**
  * Adapter entre slices aprobado: consume solo puertos públicos de integration.
@@ -18,10 +15,9 @@ import com.prog2.catalog.synchronization.domain.model.CatalogConnectionSettings;
  */
 @Component
 @RequiredArgsConstructor
-public class IntegrationTechnicalAccessAdapter implements TechnicalAccessGateway, CatalogConnectionSettingsGateway {
+public class IntegrationTechnicalAccessAdapter implements TechnicalAccessGateway {
     private final GetTechnicalTokenUseCase tokens;
     private final InvalidateTechnicalAccessUseCase invalidation;
-    private final GetIntegrationConfigurationUseCase configuration;
 
     @Override
     public String getToken() {
@@ -37,15 +33,4 @@ public class IntegrationTechnicalAccessAdapter implements TechnicalAccessGateway
         invalidation.invalidate();
     }
 
-    @Override
-    public CatalogConnectionSettings getSettings() {
-        try {
-            var value = configuration.getConfiguration();
-            return new CatalogConnectionSettings(value.redisHost(), value.redisPort(), value.redisUsername(),
-                    value.redisPassword(), value.redisReadNamespace(), value.kafkaBootstrapServers(),
-                    value.kafkaConsumerGroupId(), value.kafkaCatalogTopic());
-        } catch (IntegrationUnavailableException _) {
-            throw new CatalogSnapshotException(SnapshotFailureKind.UNAUTHORIZED, "TECHNICAL_ACCESS_UNAVAILABLE");
-        }
-    }
 }

@@ -19,7 +19,7 @@ import static org.mockito.Mockito.*;
 /** Controla el reloj del scheduler en su frontera; ejecuta el monitor real sin esperar ticks. */
 class CatalogTrackingLifecycleTests {
     private final CatalogRemoteClients clients = mock(CatalogRemoteClients.class);
-    private final CatalogConnectionSettingsGateway settings = mock(CatalogConnectionSettingsGateway.class);
+    private final TechnicalAccessGateway settings = mock(TechnicalAccessGateway.class);
     private final CatalogSnapshotRepository snapshots = mock(CatalogSnapshotRepository.class);
     private final UpdateCatalogUseCase updates = mock(UpdateCatalogUseCase.class);
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
@@ -30,8 +30,6 @@ class CatalogTrackingLifecycleTests {
         when(scheduler.scheduleWithFixedDelay(any(Runnable.class), eq(0L), eq(30000L), eq(TimeUnit.MILLISECONDS)))
                 .thenAnswer(call -> { tick = call.getArgument(0); return mock(ScheduledFuture.class); });
         when(snapshots.getState()).thenReturn(copy(7L));
-        when(settings.getSettings()).thenReturn(new CatalogConnectionSettings("redis.test", 6379, "fictional-user",
-                "fictional-redis-access", "catedra:sync:*", "kafka.test:9092", "fictional-group", "fictional-topic"));
         when(updates.check()).thenReturn(new SynchronizationResult(SynchronizationPhase.CURRENT, 0, "CATALOG_CHECKED"));
     }
 
@@ -71,7 +69,7 @@ class CatalogTrackingLifecycleTests {
     @ParameterizedTest
     @EnumSource(value = SnapshotFailureKind.class, names = {"TEMPORARY", "TERMINAL", "UNAUTHORIZED"})
     void distinguishesTemporaryAndPermanentConfigurationFailures(SnapshotFailureKind kind) {
-        when(settings.getSettings()).thenThrow(new CatalogSnapshotException(kind, "FICTIONAL_CONFIGURATION_FAILURE"));
+        when(settings.getToken()).thenThrow(new CatalogSnapshotException(kind, "FICTIONAL_CONFIGURATION_FAILURE"));
         monitor.start();
         tick.run();
         verifyNoInteractions(updates);

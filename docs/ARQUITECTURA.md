@@ -174,10 +174,15 @@ técnica y sus secretos permanecen en memoria/configuración externa, no en esta
    ACK admite reentrega segura; los mensajes incompatibles se registran por su
    posición Kafka antes de avanzar.
 4. **Notificaciones perdidas y discontinuidades:** con copia disponible, el monitor
-   consulta Redis inmediatamente y, por defecto, cada 30 s desde el fin de la
+   habilita el `@KafkaListener` si el acceso técnico es utilizable y consulta Redis
+   inmediatamente y, por defecto, cada 30 s desde el fin de la
    comprobación anterior. Una ventana insuficiente, cambio faltante, publicación
    inestable o referencias inválidas activan recuperación por snapshot. Los
    reintentos y esperas son acotados por ciclo; fallos permanentes requieren reinicio.
+
+Spring Boot configura los clientes de Kafka y Redis al arrancar con los parámetros
+asignados, suministrados por entorno. La sesión técnica REST se obtiene por login
+y permanece en memoria.
 
 Detalles de incrementos/recovery y sus límites: [README](../README.md#incrementos-y-recuperación),
 [PLAN histórico](features/sincronizacion-incremental/PLAN.md). Si el snapshot inicial
