@@ -1,11 +1,37 @@
 spring:
-  # Los parámetros centrales llegan después del login; no construir clientes localhost.
+  data:
+    redis:
+      host: ${CATALOG_REDIS_HOST}
+      port: ${CATALOG_REDIS_PORT}
+      username: ${CATALOG_REDIS_USERNAME}
+      password: ${CATALOG_REDIS_PASSWORD}
+      connect-timeout: ${catalog.operational.redis.connect-timeout-ms}ms
+      timeout: ${catalog.operational.redis.command-timeout-ms}ms
+      lettuce:
+        shutdown-timeout: 1s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        allow.auto.create.topics: false
+        max.poll.records: 1
+        max.poll.interval.ms: 600000
+        request.timeout.ms: ${CATALOG_KAFKA_TIMEOUT_MS:10000}
+        default.api.timeout.ms: ${CATALOG_KAFKA_TIMEOUT_MS:10000}
+        reconnect.backoff.ms: 1000
+        reconnect.backoff.max.ms: 5000
+    listener:
+      ack-mode: manual_immediate
+      poll-timeout: 1s
   autoconfigure:
     exclude:
-      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
       - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
       - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
-      - org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
   application:
     name: catalog
   datasource:
@@ -81,6 +107,9 @@ server:
   port: ${APP_PORT:8080}
 
 management:
+  health:
+    redis:
+      enabled: false
   endpoints:
     web:
       discovery:

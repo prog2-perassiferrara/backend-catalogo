@@ -116,9 +116,9 @@ la versión del protocolo. No se incluye una copia del anexo en este repositorio
 | Redis asignado | Bajo el namespace recibido: hash `metadata`, claves `current-version`, `oldest-available-version`, `changes:{version}` y hashes `professional-categories`, `professionals`, `weekly-schedules`. Cambios contienen IDs; hashes contienen valores actuales y bajas lógicas. No es la base de búsquedas por petición. |
 | Kafka asignado | Topic `kafkaCatalogTopic` y grupo recibidos en `integration`; evento `CatalogUpdated` con `eventId`, `eventType`, `schemaVersion=1`, `newVersion`, `occurredAt`, `source`; key contractual `newVersion` como texto. Entrega al menos una vez, campos adicionales compatibles ignorados. |
 
-El anexo define el registro manual de la cuenta técnica; Catálogo no lo automatiza.
-Hosts, credenciales y nombres efectivos de Redis/Kafka proceden de la configuración
-asignada, no de constantes de este documento. Por ejemplo, bajo `catedra:sync`,
+El registro inicial de la cuenta técnica es manual. Los hosts, credenciales y
+nombres efectivos de Redis y Kafka se cargan por entorno antes del arranque con
+los valores de la asignación. Por ejemplo, bajo `catedra:sync`,
 la metadata se lee en `catedra:sync:metadata`. Catálogo no accede a holds ni a la
 base de Turnos. La gestión REST/Kafka de reservas corresponde a Turnos.
 Atomicidad, deduplicación, mensajes perdidos y recuperación:

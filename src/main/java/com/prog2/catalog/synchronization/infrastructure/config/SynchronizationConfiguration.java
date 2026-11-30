@@ -5,6 +5,11 @@ import com.prog2.catalog.synchronization.application.service.CatalogSynchronizat
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import com.prog2.catalog.synchronization.infrastructure.messaging.CatalogUpdatedListener;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -26,16 +31,25 @@ import com.prog2.catalog.synchronization.infrastructure.client.mapper.CatalogSna
 /** Composición del slice con límites operativos locales validados al arrancar. */
 @Configuration(proxyBeanMethods = false)
 public class SynchronizationConfiguration {
-    @Bean(destroyMethod = "close")
-    CatalogRemoteClients catalogRemoteClients(JsonMapper mapper, Clock clock, CatalogOperationalProperties operational) {
-        return new CatalogRemoteClients(mapper, clock, operational.redis().connectTimeout(),
-                operational.redis().commandTimeout(), operational.kafkaTimeout());
+    @Bean
+    CatalogRemoteClients catalogRemoteClients(KafkaListenerEndpointRegistry registry) {
+        return new CatalogRemoteClients(registry);
+    }
+
+    @Bean
+    CatalogUpdatedListener catalogUpdatedListener(UpdateCatalogUseCase updates, JsonMapper mapper, Clock clock, CatalogRemoteClients clients) {
+        return new CatalogUpdatedListener(updates, mapper, clock, clients::stopConsumer);
+    }
+
+    @Bean
+    CommonErrorHandler catalogKafkaErrorHandler(CatalogRemoteClients clients) {
+        return clients.errorHandler();
     }
 
     @Bean(destroyMethod = "close")
-    RedisCatalogChangesAdapter catalogChangesGateway(CatalogRemoteClients clients, JsonMapper json,
+    RedisCatalogChangesAdapter catalogChangesGateway(StringRedisTemplate redis, @Value("${CATALOG_REDIS_NAMESPACE}") String namespace, JsonMapper json,
             CatalogSnapshotResponseMapper entities, CatalogOperationalProperties operational) {
-        return new RedisCatalogChangesAdapter(clients::redis, clients::namespace, json, entities,
+        return new RedisCatalogChangesAdapter(() -> redis, () -> namespace, json, entities,
                 Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon(true).name("catalog-redis-reader").factory()),
                 operational.redis().readTimeout(), 8 * 1024 * 1024);
     }
@@ -58,9 +72,9 @@ public class SynchronizationConfiguration {
 
     @Bean(destroyMethod = "close")
     CatalogSynchronizationMonitor catalogSynchronizationMonitor(CatalogRemoteClients clients,
-            CatalogConnectionSettingsGateway settings, CatalogSnapshotRepository snapshots, UpdateCatalogUseCase updates,
+            TechnicalAccessGateway access, CatalogSnapshotRepository snapshots, UpdateCatalogUseCase updates,
             ScheduledExecutorService catalogCheckScheduler, CatalogOperationalProperties operational) {
-        return new CatalogSynchronizationMonitor(clients, settings, snapshots, updates, catalogCheckScheduler,
+        return new CatalogSynchronizationMonitor(clients, access, snapshots, updates, catalogCheckScheduler,
                 operational.monitorInterval());
     }
 

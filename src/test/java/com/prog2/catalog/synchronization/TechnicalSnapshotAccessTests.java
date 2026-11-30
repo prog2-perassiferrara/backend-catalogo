@@ -56,8 +56,7 @@ class TechnicalSnapshotAccessTests {
             var sessions = readySession();
             var tokens = new GetTechnicalTokenUseCaseImpl(sessions, clock);
             var access = new IntegrationTechnicalAccessAdapter(tokens,
-                    new InvalidateTechnicalAccessUseCaseImpl(sessions),
-                    new GetIntegrationConfigurationUseCaseImpl(sessions, clock));
+                    new InvalidateTechnicalAccessUseCaseImpl(sessions));
             var json = JsonMapper.builder().build();
             var gateway = new WebClientCatalogSnapshotAdapter(server.baseUrl(), json,
                     new CatalogSnapshotResponseMapper(json), Duration.ofSeconds(1), Duration.ofSeconds(1),
@@ -84,8 +83,7 @@ class TechnicalSnapshotAccessTests {
         var sessions = readySession();
         Clock expiredClock = Clock.offset(clock, Duration.ofSeconds(60));
         var access = new IntegrationTechnicalAccessAdapter(new GetTechnicalTokenUseCaseImpl(sessions, expiredClock),
-                new InvalidateTechnicalAccessUseCaseImpl(sessions),
-                new GetIntegrationConfigurationUseCaseImpl(sessions, expiredClock));
+                new InvalidateTechnicalAccessUseCaseImpl(sessions));
         var gateway = mock(CatalogSnapshotGateway.class);
         var cycle = new SynchronizeCatalogUseCaseImpl(gateway, repository(), access, expiredClock, 3, Duration.ZERO, new com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard());
         assertThat(cycle.synchronize().attempts()).isEqualTo(1);

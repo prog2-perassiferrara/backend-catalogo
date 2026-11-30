@@ -30,6 +30,13 @@ import com.prog2.catalog.synchronization.domain.ports.in.*;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 import com.prog2.catalog.synchronization.infrastructure.client.mapper.CatalogSnapshotResponseMapper;
 import com.prog2.catalog.synchronization.infrastructure.redis.adapter.RedisCatalogChangesAdapter;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import com.prog2.catalog.synchronization.infrastructure.messaging.CatalogUpdatedListener;
+
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.AdditionalAnswers.delegatesTo;
@@ -60,9 +67,11 @@ class CatalogNotificationConsumerTests {
     private LettuceConnectionFactory redisFactory;
     private RedisCatalogChangesAdapter gateway;
     private CatalogRemoteClients remote;
+    private AnnotationConfigApplicationContext consumerContext;
     private AdminClient admin;
     private KafkaProducer<String,String> producer;
-    private CatalogConnectionSettings settings;
+    private record TestSettings(String kafkaBootstrapServers, String kafkaConsumerGroupId, String kafkaCatalogTopic) {}
+    private TestSettings settings;
     private final Clock clock=Clock.systemUTC();
 
     CatalogNotificationConsumerTests(CatalogSnapshotRepository snapshots,CatalogUpdateRepository updates,JdbcTemplate jdbc) {
@@ -79,8 +88,7 @@ class CatalogNotificationConsumerTests {
         gateway=new RedisCatalogChangesAdapter(() -> redis,() -> "catedra:sync:*",json,
                 new CatalogSnapshotResponseMapper(json),Executors.newSingleThreadExecutor(),Duration.ofSeconds(3),8192);
         String topic="fictional.catalog."+UUID.randomUUID();
-        settings=new CatalogConnectionSettings(REDIS.getHost(),REDIS.getMappedPort(6379),"default",IncrementalFixtures.ACCESS,
-                "catedra:sync:*",KAFKA.getBootstrapServers(),"fictional-group-"+UUID.randomUUID(),topic);
+        settings=new TestSettings(KAFKA.getBootstrapServers(),"fictional-group-"+UUID.randomUUID(),topic);
         admin=AdminClient.create(Map.of("bootstrap.servers",KAFKA.getBootstrapServers()));
         admin.createTopics(List.of(new NewTopic(topic,1,(short)1))).all().get(10,TimeUnit.SECONDS);
         producer=new KafkaProducer<>(Map.of("bootstrap.servers",KAFKA.getBootstrapServers(),"acks","all"),
@@ -88,7 +96,7 @@ class CatalogNotificationConsumerTests {
     }
 
     @AfterEach void close() {
-        if(remote!=null) { remote.close(); }
+        if (consumerContext != null) consumerContext.close();
         if(gateway!=null) { gateway.close(); }
         if(redisFactory!=null) { redisFactory.destroy(); }
         if(producer!=null) { producer.close(Duration.ofSeconds(5)); }
@@ -101,8 +109,29 @@ class CatalogNotificationConsumerTests {
         return new UpdateCatalogUseCaseImpl(gateway, repository, recovery, mock(TechnicalAccessGateway.class), clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
     }
     private void start(UpdateCatalogUseCase useCase) {
-        remote=new CatalogRemoteClients(json, clock, Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(10));
-        remote.start(settings,useCase);
+        if (consumerContext != null) consumerContext.close();
+        consumerContext = new AnnotationConfigApplicationContext();
+        consumerContext.getEnvironment().getPropertySources().addFirst(new MapPropertySource("kafka-test", Map.of(
+                "spring.kafka.bootstrap-servers", settings.kafkaBootstrapServers(),
+                "spring.kafka.consumer.group-id", settings.kafkaConsumerGroupId(),
+                "spring.kafka.consumer.auto-offset-reset", "earliest",
+                "spring.kafka.consumer.enable-auto-commit", "false",
+                "spring.kafka.listener.ack-mode", "manual_immediate",
+                "CATALOG_KAFKA_TOPIC", settings.kafkaCatalogTopic())));
+        consumerContext.getEnvironment().getPropertySources().addFirst(new MapPropertySource("redis-test", Map.of(
+                "spring.data.redis.host", REDIS.getHost(), "spring.data.redis.port", REDIS.getMappedPort(6379),
+                "spring.data.redis.username", "default", "spring.data.redis.password", IncrementalFixtures.ACCESS)));
+        consumerContext.register(KafkaAutoConfiguration.class, org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration.class);
+        consumerContext.registerBean(CatalogRemoteClients.class, () -> new CatalogRemoteClients(
+                consumerContext.getBean(KafkaListenerEndpointRegistry.class)));
+        consumerContext.registerBean(CommonErrorHandler.class,
+                () -> consumerContext.getBean(CatalogRemoteClients.class).errorHandler());
+        consumerContext.registerBean(CatalogUpdatedListener.class, () -> new CatalogUpdatedListener(
+                useCase, json, clock, consumerContext.getBean(CatalogRemoteClients.class)::stopConsumer));
+        consumerContext.refresh();
+        remote = consumerContext.getBean(CatalogRemoteClients.class);
+        assertThat(consumerContext.getBean(StringRedisTemplate.class).hasKey("catedra:sync:changes:8")).isTrue();
+        remote.start();
     }
     private void send(String body) throws Exception {
         producer.send(new ProducerRecord<>(settings.kafkaCatalogTopic(),"10",body)).get(10,TimeUnit.SECONDS);
@@ -193,7 +222,8 @@ class CatalogNotificationConsumerTests {
         assertThat(updates.isProcessed("replayed")).isTrue();
         assertThat(offset()).isZero();
         UUID original=snapshots.getState().appliedRunId();
-        remote.close();
+        consumerContext.close();
+        consumerContext = null;
         start(useCase(updates));
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(offset()).isEqualTo(1));
         assertThat(snapshots.getState().appliedRunId()).isEqualTo(original);
@@ -202,9 +232,8 @@ class CatalogNotificationConsumerTests {
 
     @Test void scheduledCheckUpdatesWithoutKafkaAndSurvivesAClientStartupFailure() {
         var clients=mock(CatalogRemoteClients.class);
-        doThrow(new IllegalStateException("fictional-kafka-unavailable")).when(clients).start(any(),any());
-        var configuration=mock(CatalogConnectionSettingsGateway.class);
-        when(configuration.getSettings()).thenReturn(settings);
+        doThrow(new IllegalStateException("fictional-kafka-unavailable")).when(clients).start();
+        var configuration=mock(TechnicalAccessGateway.class);
         var scheduler=mock(ScheduledExecutorService.class);
         AtomicReference<Runnable> tick=new AtomicReference<>();
         doAnswer(call -> { tick.set(call.getArgument(0)); return mock(ScheduledFuture.class); })

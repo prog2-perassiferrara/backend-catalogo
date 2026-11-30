@@ -79,10 +79,7 @@ class CatalogCommitRecoveryTests {
         when(clock.instant()).thenReturn(SnapshotFixtures.TIME);
         var useCase = updates(changes, clock);
         var clients = mock(CatalogRemoteClients.class);
-        var settings = mock(CatalogConnectionSettingsGateway.class);
-        when(settings.getSettings()).thenReturn(new CatalogConnectionSettings("127.0.0.1", 6379,
-                "fictional-user", "fictional-redis-secret", "fictional:catalog",
-                "127.0.0.1:9092", "fictional-group", "fictional-topic"));
+        var settings = mock(TechnicalAccessGateway.class);
         var scheduler = mock(ScheduledExecutorService.class);
         try (var monitor = new CatalogSynchronizationMonitor(clients, settings, snapshots, useCase, scheduler, Duration.ofSeconds(30))) {
             monitor.start();
