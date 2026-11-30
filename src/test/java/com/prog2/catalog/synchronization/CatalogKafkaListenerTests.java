@@ -1,5 +1,6 @@
 package com.prog2.catalog.synchronization;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -77,15 +78,12 @@ class CatalogKafkaListenerTests {
                     {"eventType":"CatalogUpdated","schemaVersion":1,"eventId":"evt-1",
                      "newVersion":2,"occurredAt":"2026-01-01T00:00:00Z","source":"test"}
                     """)).get(10, TimeUnit.SECONDS);
-            boolean acknowledged = false;
-            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-            while (!acknowledged && System.nanoTime() < deadline) {
+            await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
                 var offsets = admin.listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata()
                         .get(5, TimeUnit.SECONDS);
-                acknowledged = offsets.containsKey(partition) && offsets.get(partition).offset() == 1;
-                if (!acknowledged) Thread.sleep(50);
-            }
-            assertTrue(acknowledged, "El consumidor debe confirmar el evento reconocido");
+                assertTrue(offsets.containsKey(partition) && offsets.get(partition).offset() == 1,
+                        "El consumidor debe confirmar el evento reconocido");
+            });
             verify(updates).process(any());
         }
     }

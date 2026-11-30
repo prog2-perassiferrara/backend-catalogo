@@ -24,7 +24,6 @@ import com.prog2.catalog.synchronization.application.usecases.*;
 import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
 import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
 import com.prog2.catalog.synchronization.domain.enums.*;
-import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.domain.ports.in.RecoverCatalogUseCase;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 

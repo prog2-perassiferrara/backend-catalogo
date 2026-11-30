@@ -25,7 +25,6 @@ import tools.jackson.databind.json.JsonMapper;
 import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
 import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
 import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl;
-import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.domain.ports.in.*;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 import com.prog2.catalog.synchronization.infrastructure.client.mapper.CatalogSnapshotResponseMapper;
