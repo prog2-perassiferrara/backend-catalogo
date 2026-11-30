@@ -6,9 +6,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.listener.*;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.stereotype.Component;
 import com.prog2.catalog.synchronization.infrastructure.messaging.CatalogUpdatedListener;
 
 /** Arranque y detención del consumidor administrado por Spring. */
+@Component
 @RequiredArgsConstructor
 public class CatalogRemoteClients {
     private static final Logger LOGGER = LoggerFactory.getLogger(CatalogRemoteClients.class);

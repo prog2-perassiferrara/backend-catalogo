@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.util.Objects;
 
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 import com.prog2.catalog.infrastructure.config.CatalogJsonMapperFactory;
 
@@ -14,6 +15,7 @@ import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.infrastructure.client.dto.*;
 
 /** Traduce DTO externos a valores de dominio sin coerciones que oculten datos incompatibles. */
+@Component
 public class CatalogSnapshotResponseMapper {
     private final JsonMapper mapper;
 

@@ -7,7 +7,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.listener.CommonErrorHandler;
 import com.prog2.catalog.synchronization.infrastructure.messaging.CatalogUpdatedListener;
 import org.springframework.context.annotation.Configuration;
@@ -31,11 +30,6 @@ import com.prog2.catalog.synchronization.infrastructure.client.mapper.CatalogSna
 /** Composición del slice con límites operativos locales validados al arrancar. */
 @Configuration(proxyBeanMethods = false)
 public class SynchronizationConfiguration {
-    @Bean
-    CatalogRemoteClients catalogRemoteClients(KafkaListenerEndpointRegistry registry) {
-        return new CatalogRemoteClients(registry);
-    }
-
     @Bean
     CatalogUpdatedListener catalogUpdatedListener(UpdateCatalogUseCase updates, JsonMapper mapper, Clock clock, CatalogRemoteClients clients) {
         return new CatalogUpdatedListener(updates, mapper, clock, clients::stopConsumer);
@@ -83,11 +77,6 @@ public class SynchronizationConfiguration {
     ScheduledExecutorService catalogCheckScheduler() {
         return Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("catalog-checks").factory());
     }
-    @Bean
-    CatalogSnapshotResponseMapper catalogSnapshotResponseMapper(JsonMapper mapper) {
-        return new CatalogSnapshotResponseMapper(mapper);
-    }
-
     @Bean
     CatalogSnapshotGateway catalogSnapshotGateway(IntegrationProperties properties, JsonMapper mapper,
             CatalogSnapshotResponseMapper snapshotMapper, CatalogOperationalProperties operational) {
