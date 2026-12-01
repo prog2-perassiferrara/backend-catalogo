@@ -25,7 +25,6 @@ import org.springframework.transaction.TransactionSystemException;
 import com.prog2.catalog.synchronization.domain.enums.SnapshotFailureKind;
 import com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException;
 import com.prog2.catalog.synchronization.infrastructure.persistence.adapter.*;
-import com.prog2.catalog.synchronization.infrastructure.persistence.service.*;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -39,14 +38,14 @@ class CatalogStorageFailureTests {
         var translated = new HibernateJpaDialect().translateExceptionIfPossible(
                 new TransactionException("fictional commit failure", sql));
         assertThat(translated).isInstanceOf(DataAccessResourceFailureException.class);
-        assertBothAdapters(translated, SnapshotFailureKind.UNCERTAIN, "LOCAL_STORAGE_UNCERTAIN");
+        assertTranslated(translated, SnapshotFailureKind.UNCERTAIN, "LOCAL_STORAGE_UNCERTAIN");
     }
 
     @ParameterizedTest
     @MethodSource("storageFailures")
     void preservesConnectionUncertaintyAndPermanentErrors(RuntimeException failure,
             SnapshotFailureKind kind, String diagnostic) {
-        assertBothAdapters(failure, kind, diagnostic);
+        assertTranslated(failure, kind, diagnostic);
     }
 
     static Stream<Arguments> storageFailures() {
@@ -88,7 +87,7 @@ class CatalogStorageFailureTests {
     void unclassifiedFailuresLogTypesWithoutProviderMessages(CapturedOutput output) {
         var failure = new JpaSystemException(new HibernateException("fictional-private-value",
                 new SQLException("fictional-sql-body", "42000")));
-        assertBothAdapters(failure, SnapshotFailureKind.TERMINAL, "LOCAL_STORAGE_FAILURE");
+        assertTranslated(failure, SnapshotFailureKind.TERMINAL, "LOCAL_STORAGE_FAILURE");
         assertThat(output).contains("JpaSystemException", "java.sql.SQLException")
                 .doesNotContain("fictional-private-value", "fictional-sql-body");
     }
@@ -96,28 +95,20 @@ class CatalogStorageFailureTests {
     @Test
     void domainFailuresRetainTheirClassificationAndIdentity() {
         var failure = new CatalogSnapshotException(SnapshotFailureKind.UNAUTHORIZED, "FICTIONAL_ACCESS");
-        var snapshotWriter = mock(TransactionalCatalogSnapshotWriter.class);
-        var updateWriter = mock(TransactionalCatalogUpdateWriter.class);
-        when(snapshotWriter.getState()).thenThrow(failure);
-        when(updateWriter.getState()).thenThrow(failure);
-        var snapshot = new JpaCatalogSnapshotAdapter(snapshotWriter);
-        var updates = new JpaCatalogUpdateAdapter(updateWriter);
-        assertThatThrownBy(snapshot::getState).isSameAs(failure);
-        assertThatThrownBy(updates::getState).isSameAs(failure);
+        assertThatThrownBy(adapterFailingInTransaction(failure)::getState).isSameAs(failure);
     }
 
-    private static void assertBothAdapters(RuntimeException failure, SnapshotFailureKind kind,
+    private static void assertTranslated(RuntimeException failure, SnapshotFailureKind kind,
             String diagnostic) {
-        var snapshotWriter = mock(TransactionalCatalogSnapshotWriter.class);
-        var updateWriter = mock(TransactionalCatalogUpdateWriter.class);
-        when(snapshotWriter.getState()).thenThrow(failure);
-        when(updateWriter.getState()).thenThrow(failure);
-        var snapshot = new JpaCatalogSnapshotAdapter(snapshotWriter);
-        var updates = new JpaCatalogUpdateAdapter(updateWriter);
-        assertThatThrownBy(snapshot::getState).isInstanceOfSatisfying(CatalogSnapshotException.class,
-                error -> assertFailure(error, kind, diagnostic));
-        assertThatThrownBy(updates::getState).isInstanceOfSatisfying(CatalogSnapshotException.class,
-                error -> assertFailure(error, kind, diagnostic));
+        assertThatThrownBy(adapterFailingInTransaction(failure)::getState)
+                .isInstanceOfSatisfying(CatalogSnapshotException.class,
+                        error -> assertFailure(error, kind, diagnostic));
+    }
+
+    private static JpaCatalogSynchronizationAdapter adapterFailingInTransaction(RuntimeException failure) {
+        var manager = mock(CatalogTransactions.class);
+        when(manager.read(org.mockito.ArgumentMatchers.any())).thenThrow(failure);
+        return new JpaCatalogSynchronizationAdapter(null, null, null, null, null, null, null, null, null, manager);
     }
 
     private static void assertFailure(CatalogSnapshotException error, SnapshotFailureKind kind,

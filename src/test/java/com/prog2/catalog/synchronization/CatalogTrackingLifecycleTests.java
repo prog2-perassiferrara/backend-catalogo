@@ -40,11 +40,12 @@ class CatalogTrackingLifecycleTests {
                 SynchronizationPhase.SNAPSHOT_APPLIED, SnapshotFixtures.TIME, "FICTIONAL_COPY");
     }
 
-    @Test void doesNotReadRemoteConfigurationOrStartClientsWithoutACopy() {
+    @Test void checksForAnInitialSnapshotWithoutStartingKafkaWithoutACopy() {
         when(snapshots.getState()).thenReturn(copy(null));
         monitor.start();
         tick.run();
-        verifyNoInteractions(settings, clients, updates);
+        verify(updates).check();
+        verify(clients, never()).start();
     }
 
     @Test void anEmptyVersionedCopyEnablesCheckingAndStartDoesNotDuplicateTheSchedule() {

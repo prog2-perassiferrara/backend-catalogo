@@ -31,9 +31,10 @@ public class CatalogSynchronizationMonitor implements AutoCloseable {
     /** Atrapa fallos en la frontera del scheduler para no cancelar silenciosamente las ejecuciones posteriores. */
     private void check() {
         try {
-            if (!snapshots.getState().hasCopy()) { return; }
             access.getToken();
-            startConsumer();
+            if (snapshots.getState().hasCopy()) {
+                startConsumer();
+            }
             var result = updates.check();
             LOGGER.info("Catalog tracking: {} ({})", result.phase(), result.safeDiagnostic());
             if (result.failureKind() == SnapshotFailureKind.TERMINAL || result.failureKind() == SnapshotFailureKind.UNAUTHORIZED) {

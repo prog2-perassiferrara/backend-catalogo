@@ -1,6 +1,6 @@
 package com.prog2.catalog.synchronization;
 
-import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.IncrementalRetrySettings;
+import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.RetrySettings;
 
 import java.time.*;
 import java.util.*;
@@ -24,7 +24,7 @@ import com.prog2.catalog.synchronization.application.usecases.*;
 import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
 import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
 import com.prog2.catalog.synchronization.domain.enums.*;
-import com.prog2.catalog.synchronization.domain.ports.in.RecoverCatalogUseCase;
+import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -111,18 +111,29 @@ class CatalogCommitRecoveryTests {
     void anUncertainBatchReconcilesARealCommitOrRetriesOnlyItsRollback(CommitFaultDataSource.Moment moment) {
         var changes = mock(CatalogChangesGateway.class);
         when(changes.readSince(7)).thenReturn(CatalogUpdatePersistenceTests.batch(7, 10, 2));
-        var useCase = updates(changes, Clock.fixed(SnapshotFixtures.TIME, ZoneOffset.UTC));
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(SnapshotFixtures.TIME);
+        var useCase = updates(changes, clock);
         var event = CatalogUpdatePersistenceTests.notice("fictional-commit-event", 10);
         faults.arm("insert into professional ", moment);
 
-        assertThat(useCase.process(event).recorded()).isTrue();
+        var first = useCase.process(event);
+        if (moment == CommitFaultDataSource.Moment.BEFORE_COMMIT) {
+            assertThat(first.recorded()).isFalse();
+            assertThat(updates.getState().appliedVersion()).isEqualTo(7);
+            assertThat(updates.isProcessed(event.eventId())).isFalse();
+            when(clock.instant()).thenReturn(first.retryAt());
+            assertThat(useCase.process(event).recorded()).isTrue();
+        } else {
+            assertThat(first.recorded()).isTrue();
+        }
         assertThat(faults.triggeredFaults()).isEqualTo(1);
         assertThat(faults.matchingWriteCommits()).isEqualTo(moment == CommitFaultDataSource.Moment.AFTER_COMMIT ? 1 : 2);
         assertThat(updates.getState().appliedVersion()).isEqualTo(10);
         assertThat(updates.isProcessed(event.eventId())).isTrue();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM catalog_processed_event", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT id FROM professional ORDER BY id", Long.class)).containsExactly(101L, 102L);
-        verify(changes).readSince(7);
+        verify(changes, times(moment == CommitFaultDataSource.Moment.AFTER_COMMIT ? 1 : 2)).readSince(7);
         assertThat(useCase.process(event).recorded()).isTrue();
         verifyNoMoreInteractions(changes);
     }
@@ -144,9 +155,9 @@ class CatalogCommitRecoveryTests {
     }
 
     private UpdateCatalogUseCaseImpl updates(CatalogChangesGateway changes, Clock clock) {
-        var recovery = mock(RecoverCatalogUseCase.class);
-        when(recovery.resume()).thenReturn(Optional.empty());
-        return new UpdateCatalogUseCaseImpl(changes, updates, recovery, mock(TechnicalAccessGateway.class), clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
+        var recovery = mock(SynchronizeCatalogUseCase.class);
+
+        return new UpdateCatalogUseCaseImpl(changes, updates, recovery, mock(TechnicalAccessGateway.class), clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
     }
 
     @Test

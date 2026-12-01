@@ -1,8 +1,7 @@
 package com.prog2.catalog.synchronization;
 
-import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.IncrementalRetrySettings;
+import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.RetrySettings;
 
-import com.prog2.catalog.synchronization.application.usecases.RecoverCatalogUseCaseImpl.RecoverySettings;
 
 import java.time.*;
 import java.util.*;
@@ -17,7 +16,7 @@ import com.prog2.catalog.synchronization.application.usecases.*;
 import com.prog2.catalog.synchronization.domain.enums.*;
 import com.prog2.catalog.synchronization.domain.exception.*;
 import com.prog2.catalog.synchronization.domain.model.*;
-import com.prog2.catalog.synchronization.domain.ports.in.RecoverCatalogUseCase;
+import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -131,9 +130,9 @@ class CatalogUpdatePersistenceTests {
         }).when(uncertain).apply(any(),any(),any());
         var gateway=mock(CatalogChangesGateway.class);
         when(gateway.readSince(7)).thenReturn(batch(7,10,2));
-        var recovery=mock(RecoverCatalogUseCase.class);
-        when(recovery.resume()).thenReturn(Optional.empty());
-        var useCase=new UpdateCatalogUseCaseImpl(gateway, uncertain, recovery, mock(TechnicalAccessGateway.class), Clock.fixed(SnapshotFixtures.TIME,ZoneOffset.UTC), new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
+        var recovery=mock(SynchronizeCatalogUseCase.class);
+
+        var useCase=new UpdateCatalogUseCaseImpl(gateway, uncertain, recovery, mock(TechnicalAccessGateway.class), Clock.fixed(SnapshotFixtures.TIME,ZoneOffset.UTC), new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
         var event=notice("lost-confirmation",10);
         assertThat(useCase.process(event).recorded()).isTrue();
         assertThat(useCase.process(event).recorded()).isTrue();
@@ -151,13 +150,12 @@ class CatalogUpdatePersistenceTests {
         var download = mock(CatalogSnapshotGateway.class);
         when(download.fetch(any())).thenReturn(SnapshotFixtures.snapshot(12, 3));
         var load = new SynchronizeCatalogUseCaseImpl(download, snapshots, access, clock, 3, Duration.ZERO, lock);
-        var recovery = new RecoverCatalogUseCaseImpl(load, updates, access, clock, new RecoverySettings(3, Duration.ofSeconds(30), Duration.ofMinutes(5)), lock);
         var changes = mock(CatalogChangesGateway.class);
         when(changes.readSince(7)).thenAnswer(_ -> {
             assertThat(snapshots.getState().phase()).isEqualTo(SynchronizationPhase.IN_PROGRESS);
             throw new CatalogDiscontinuityException(CatalogRecoveryReason.CHANGE_MISSING);
         });
-        var useCase = new UpdateCatalogUseCaseImpl(changes, updates, recovery, access, clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), lock);
+        var useCase = new UpdateCatalogUseCaseImpl(changes, updates, load, access, clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), lock);
 
         assertThat(useCase.process(notice("recovered-event", 10)).recorded()).isTrue();
         assertThat(snapshots.getState().appliedVersion()).isEqualTo(12);

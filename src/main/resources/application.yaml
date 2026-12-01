@@ -76,13 +76,8 @@ catalog:
       read-timeout-ms: ${CATALOG_SNAPSHOT_READ_TIMEOUT_MS:10000}
       request-timeout-ms: ${CATALOG_SNAPSHOT_REQUEST_TIMEOUT_MS:20000}
     incremental:
-      max-attempts: ${CATALOG_INCREMENTAL_MAX_ATTEMPTS:3}
       retry-delay-ms: ${CATALOG_INCREMENTAL_RETRY_DELAY_MS:5000}
       retry-cooldown-ms: ${CATALOG_INCREMENTAL_RETRY_COOLDOWN_MS:30000}
-    recovery:
-      max-cycles: ${CATALOG_RECOVERY_MAX_CYCLES:3}
-      cycle-delay-ms: ${CATALOG_RECOVERY_CYCLE_DELAY_MS:30000}
-      block-delay-ms: ${CATALOG_RECOVERY_BLOCK_DELAY_MS:300000}
     redis:
       connect-timeout-ms: ${CATALOG_REDIS_CONNECT_TIMEOUT_MS:5000}
       command-timeout-ms: ${CATALOG_REDIS_COMMAND_TIMEOUT_MS:5000}

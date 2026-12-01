@@ -24,7 +24,7 @@ class CatalogRedisFailureTests {
     private final JsonMapper json = JsonMapper.builder().build();
 
     private RedisCatalogChangesAdapter reader() {
-        return new RedisCatalogChangesAdapter(() -> template, () -> "catedra:sync:*", json,
+        return new RedisCatalogChangesAdapter(() -> template, "catedra:sync:*", json,
                 new CatalogSnapshotResponseMapper(json), Executors.newSingleThreadExecutor(), Duration.ofSeconds(2), 8192);
     }
 
@@ -61,7 +61,7 @@ class CatalogRedisFailureTests {
             try { blocked.await(); }
             catch (InterruptedException _) { Thread.currentThread().interrupt(); }
             return template;
-        }, () -> "catedra:sync:*", json, new CatalogSnapshotResponseMapper(json),
+        }, "catedra:sync:*", json, new CatalogSnapshotResponseMapper(json),
                 Executors.newSingleThreadExecutor(), Duration.ofSeconds(2), 8192)) {
             Thread.currentThread().interrupt();
             assertThatThrownBy(() -> reader.readSince(7)).isInstanceOfSatisfying(CatalogSnapshotException.class,

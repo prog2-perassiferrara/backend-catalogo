@@ -1,17 +1,15 @@
 package com.prog2.catalog.integration.infrastructure.client.adapter;
 
+import com.prog2.catalog.infrastructure.client.HttpTransport;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 
-import io.netty.channel.ChannelOption;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
-import reactor.netty.http.client.HttpClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,13 +49,7 @@ public class WebClientCentralIntegrationAdapter implements CentralIntegrationGat
         this.properties = properties;
         this.mapper = mapper;
         this.requestTimeout = requestTimeout;
-        HttpClient client = HttpClient.create()
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connectTimeout.toMillis()))
-                .responseTimeout(readTimeout)
-                // Reactor Netty reintenta una conexión abortada por defecto; el runner controla el límite.
-                .disableRetry(true);
-        this.webClient = WebClient.builder().baseUrl(properties.baseUrl().toString())
-                .clientConnector(new ReactorClientHttpConnector(client)).build();
+        this.webClient = HttpTransport.client(properties.baseUrl(), connectTimeout, readTimeout).build();
     }
 
     @Override
@@ -118,7 +110,7 @@ public class WebClientCentralIntegrationAdapter implements CentralIntegrationGat
             throw invalidResponse();
         }
         if (payload.status() != 200) {
-            String code = errorCode(payload.body());
+            String code = HttpTransport.errorCode(mapper, payload.body());
             if ("STUDENT_INTEGRATION_NOT_FOUND".equals(code)) {
                 throw new CentralIntegrationException(false, "INTEGRATION_NOT_FOUND");
             }
@@ -126,16 +118,6 @@ public class WebClientCentralIntegrationAdapter implements CentralIntegrationGat
                     "CENTRAL_HTTP_" + payload.status());
         }
         return payload;
-    }
-
-    private String errorCode(String body) {
-        try {
-            JsonNode node = mapper.readTree(body);
-            return node != null && node.has("code") ? node.get("code").asString("") : "";
-        } catch (RuntimeException _) {
-            // El anexo admite errores sin JSON o sin code. No interpretar ni registrar detail.
-            return "";
-        }
     }
 
     /**

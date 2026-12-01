@@ -1,7 +1,6 @@
 package com.prog2.catalog.synchronization.application.usecases;
 
 import lombok.RequiredArgsConstructor;
-import lombok.AccessLevel;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.UUID;
@@ -27,6 +26,7 @@ public class SynchronizeCatalogUseCaseImpl implements SynchronizeCatalogUseCase 
     private final Duration retryDelay;
     private final CatalogSynchronizationGuard cycleLock;
 
+    // Entrada de la carga completa. Toma el bloqueo de sincronización y lo libera al terminar.
     @Override
     public SynchronizationResult synchronize() {
         if (!cycleLock.trySynchronize()) {
@@ -40,97 +40,64 @@ public class SynchronizeCatalogUseCaseImpl implements SynchronizeCatalogUseCase 
         }
     }
 
+    // Ejecuta intentos limitados de una misma carga. Todos comparten un runId y el mismo candidato cuando existe.
     private SynchronizationResult runCycle(UUID runId) {
-        SnapshotCycle cycle = new SnapshotCycle(runId);
-        while (cycle.attempts < maxAttempts && !Thread.currentThread().isInterrupted()) {
-            cycle.attempts++;
-            if (applyAttempt(cycle)) {
-                return applied(cycle.attempts);
+        CatalogSnapshot candidate = null;
+        boolean registered = false;
+        boolean uncertain = false;
+        int attempts = 0;
+        var diagnostic = "SNAPSHOT_INTERRUPTED";
+        var kind = SnapshotFailureKind.TEMPORARY;
+        while (attempts < maxAttempts && !Thread.currentThread().isInterrupted()) {
+            attempts++;
+            try {
+                if (uncertain) {
+                    if (wasApplied(runId)) return applied(attempts);
+                    uncertain = false;
+                }
+                if (!registered) {
+                    repository.beginAttempt(runId, clock.instant());
+                    registered = true;
+                }
+                if (candidate == null) {
+                    candidate = snapshots.fetch(access.getToken());
+                    candidate.validate();
+                }
+                if (Thread.currentThread().isInterrupted()) break;
+                try {
+                    repository.replace(runId, candidate);
+                } catch (CatalogSnapshotException failure) {
+                    uncertain = failure.kind() == SnapshotFailureKind.UNCERTAIN;
+                    throw failure;
+                }
+                return applied(attempts);
+            } catch (CatalogSnapshotException failure) {
+                diagnostic = failure.getMessage();
+                kind = failure.kind();
+                if (kind == SnapshotFailureKind.UNAUTHORIZED) access.invalidate();
+                if (kind != SnapshotFailureKind.TEMPORARY && kind != SnapshotFailureKind.UNCERTAIN) break;
+                if (attempts == maxAttempts) break;
+                if (!pause()) {
+                    diagnostic = "SNAPSHOT_INTERRUPTED";
+                    break;
+                }
             }
-            if (!retry(cycle)) {
-                break;
+        }
+        if (uncertain) {
+            try {
+                if (wasApplied(runId)) return applied(attempts);
+                uncertain = false;
+            } catch (CatalogSnapshotException _) {
+                // La relectura falló. El efecto de la escritura sigue sin poder verificarse.
             }
         }
-        return finishCycle(cycle);
+        return finish(runId, uncertain ? SynchronizationPhase.UNVERIFIABLE : SynchronizationPhase.FAILED,
+                attempts, diagnostic, kind);
     }
 
-    /** Cada intento verifica un commit incierto antes de permitir otra escritura. */
-    private boolean applyAttempt(SnapshotCycle cycle) {
-        boolean writing = false;
-        try {
-            if (reconcile(cycle)) {
-                return true;
-            }
-            prepareCandidate(cycle);
-            if (Thread.currentThread().isInterrupted()) {
-                cycle.retryable = false;
-                return false;
-            }
-            writing = true;
-            repository.replace(cycle.runId, cycle.candidate);
-            return true;
-        } catch (CatalogSnapshotException failure) {
-            registerFailure(cycle, failure, writing);
-            return false;
-        }
-    }
-
-    private void prepareCandidate(SnapshotCycle cycle) {
-        if (!cycle.registered) {
-            repository.beginAttempt(cycle.runId, clock.instant());
-            cycle.registered = true;
-        }
-        if (cycle.candidate == null) {
-            cycle.candidate = snapshots.fetch(access.getToken());
-            cycle.candidate.validate();
-        }
-    }
-
-    /** Una lectura fallida conserva la incertidumbre e impide volver a escribir sin verificar. */
-    private boolean reconcile(SnapshotCycle cycle) {
-        if (!cycle.uncertain) {
-            return false;
-        }
-        boolean confirmed = cycle.runId.equals(repository.getState().appliedRunId());
-        cycle.uncertain = false;
-        return confirmed;
-    }
-
-    private void registerFailure(SnapshotCycle cycle, CatalogSnapshotException failure, boolean writing) {
-        cycle.diagnostic = failure.getMessage();
-        cycle.failureKind = failure.kind();
-        if (writing && failure.kind() == SnapshotFailureKind.UNCERTAIN) {
-            cycle.uncertain = true;
-        }
-        cycle.retryable = failure.kind() == SnapshotFailureKind.TEMPORARY
-                || failure.kind() == SnapshotFailureKind.UNCERTAIN;
-        if (failure.kind() == SnapshotFailureKind.UNAUTHORIZED) {
-            access.invalidate();
-        }
-    }
-
-    private boolean retry(SnapshotCycle cycle) {
-        if (!cycle.retryable || cycle.attempts == maxAttempts) {
-            return false;
-        }
-        if (pause()) {
-            return true;
-        }
-        cycle.diagnostic = "SNAPSHOT_INTERRUPTED";
-        return false;
-    }
-
-    private SynchronizationResult finishCycle(SnapshotCycle cycle) {
-        try {
-            if (reconcile(cycle)) {
-                return applied(cycle.attempts);
-            }
-        } catch (CatalogSnapshotException _) {
-            // No presentar un rollback ni un éxito que no se pudo verificar.
-        }
-        return finish(cycle.runId,
-                cycle.uncertain ? SynchronizationPhase.UNVERIFIABLE : SynchronizationPhase.FAILED,
-                cycle.attempts, cycle.diagnostic, cycle.failureKind);
+    /** El identificador aplicado distingue un commit confirmado de una escritura incierta. */
+    private boolean wasApplied(UUID runId) {
+        return runId.equals(repository.getState().appliedRunId());
     }
 
     private boolean pause() {
@@ -143,6 +110,7 @@ public class SynchronizeCatalogUseCaseImpl implements SynchronizeCatalogUseCase 
         }
     }
 
+    // Guarda el resultado del ciclo y comprueba si quedó aplicada la carga de este runId.
     private SynchronizationResult finish(UUID runId, SynchronizationPhase phase, int attempts, String diagnostic,
             SnapshotFailureKind failureKind) {
         try {
@@ -157,21 +125,8 @@ public class SynchronizeCatalogUseCaseImpl implements SynchronizeCatalogUseCase 
         return new SynchronizationResult(phase, attempts, diagnostic, failureKind);
     }
 
+    // Devuelve el resultado que el arranque puede usar para iniciar el seguimiento incremental.
     private static SynchronizationResult applied(int attempts) {
         return new SynchronizationResult(SynchronizationPhase.SNAPSHOT_APPLIED, attempts, "SNAPSHOT_APPLIED");
-    }
-
-    /** Estado privado de una ejecución; no se comparte entre llamadas ni se conserva al finalizar. */
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    private static final class SnapshotCycle {
-        private final UUID runId;
-        private CatalogSnapshot candidate;
-        private boolean registered;
-        private boolean uncertain;
-        private boolean retryable = true;
-        private int attempts;
-        private String diagnostic = "SNAPSHOT_INTERRUPTED";
-        private SnapshotFailureKind failureKind = SnapshotFailureKind.TEMPORARY;
-
     }
 }

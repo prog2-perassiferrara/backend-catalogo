@@ -33,8 +33,6 @@ import com.prog2.catalog.integration.infrastructure.client.adapter.WebClientCent
 import com.prog2.catalog.infrastructure.config.IntegrationProperties;
 import com.prog2.catalog.infrastructure.startup.CatalogStartupRunner;
 import com.prog2.catalog.integration.application.usecases.InvalidateTechnicalAccessUseCaseImpl;
-import com.prog2.catalog.synchronization.domain.enums.SynchronizationPhase;
-import com.prog2.catalog.synchronization.domain.model.SynchronizationResult;
 import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemoryIntegrationSessionAdapter;
 
 import static com.prog2.catalog.integration.TechnicalIntegrationTestServer.*;
@@ -265,7 +263,7 @@ class IntegrationBehaviorTests {
     }
 
     private CatalogStartupRunner runner(ExecutorService executor, Duration delay) {
-        return new CatalogStartupRunner(initialize, new InvalidateTechnicalAccessUseCaseImpl(sessions), () -> new SynchronizationResult(SynchronizationPhase.SNAPSHOT_APPLIED, 1, "SNAPSHOT_APPLIED"), executor, 3, delay, () -> { });
+        return new CatalogStartupRunner(initialize, new InvalidateTechnicalAccessUseCaseImpl(sessions), executor, 3, delay, () -> { });
     }
 
     @Test

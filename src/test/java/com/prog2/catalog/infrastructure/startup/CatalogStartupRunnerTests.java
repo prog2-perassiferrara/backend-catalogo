@@ -14,11 +14,8 @@ import com.prog2.catalog.integration.domain.enums.IntegrationState;
 import com.prog2.catalog.integration.domain.enums.AttemptOutcome;
 import com.prog2.catalog.integration.domain.model.InitializationResult;
 import com.prog2.catalog.integration.domain.ports.in.InvalidateTechnicalAccessUseCase;
-import com.prog2.catalog.synchronization.domain.enums.SynchronizationPhase;
-import com.prog2.catalog.synchronization.domain.model.SynchronizationResult;
 import com.prog2.catalog.integration.domain.ports.in.InitializeIntegrationUseCase;
 import com.prog2.catalog.integration.application.usecases.InvalidateTechnicalAccessUseCaseImpl;
-import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
 import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemoryIntegrationSessionAdapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,8 +33,8 @@ class CatalogStartupRunnerTests {
         var sessions = new InMemoryIntegrationSessionAdapter();
         var executor = Executors.newSingleThreadExecutor();
 
-        var synchronization = mock(SynchronizeCatalogUseCase.class);
-        try (var runner = new CatalogStartupRunner(initialize, new InvalidateTechnicalAccessUseCaseImpl(sessions), synchronization, executor, 3, Duration.ZERO, () -> { })) {
+        var monitoring = mock(Runnable.class);
+        try (var runner = new CatalogStartupRunner(initialize, new InvalidateTechnicalAccessUseCaseImpl(sessions), executor, 3, Duration.ZERO, monitoring)) {
             runner.onApplicationReady();
             // La tarea vacía espera detrás del ciclo en el mismo executor, sin pausas arbitrarias.
             executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
@@ -46,64 +43,45 @@ class CatalogStartupRunnerTests {
 
             assertThat(sessions.get().state()).isEqualTo(IntegrationState.FAILED);
             verify(initialize).initialize();
-            verifyNoInteractions(synchronization);
+            verifyNoInteractions(monitoring);
             assertThat(output).contains("Technical integration initialization failed; recovery requires restart")
                     .doesNotContain("fictional-sensitive-detail");
         }
     }
 
     @Test
-    void waitsForTechnicalAccessAndStartsSnapshotOnlyOnce() throws Exception {
+    void waitsForTechnicalAccessAndStartsMonitoringOnlyOnce() throws Exception {
         var initialize = mock(InitializeIntegrationUseCase.class);
         var invalidation = mock(InvalidateTechnicalAccessUseCase.class);
-        var synchronization = mock(SynchronizeCatalogUseCase.class);
+        var monitoring = mock(Runnable.class);
         when(initialize.initialize()).thenReturn(new InitializationResult(AttemptOutcome.RETRYABLE, "PENDING"),
                 new InitializationResult(AttemptOutcome.AVAILABLE, "READY"));
-        when(synchronization.synchronize()).thenReturn(
-                new SynchronizationResult(SynchronizationPhase.SNAPSHOT_APPLIED, 1, "SNAPSHOT_APPLIED"));
         var executor = Executors.newSingleThreadExecutor();
-        try (var runner = new CatalogStartupRunner(initialize, invalidation, synchronization, executor, 3, Duration.ZERO, () -> { })) {
+        try (var runner = new CatalogStartupRunner(initialize, invalidation, executor, 3, Duration.ZERO, monitoring)) {
             runner.onApplicationReady();
             executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
             runner.onApplicationReady();
             executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
-            var order = inOrder(initialize, synchronization);
+            var order = inOrder(initialize, monitoring);
             order.verify(initialize, times(2)).initialize();
-            order.verify(synchronization).synchronize();
+            order.verify(monitoring).run();
             verifyNoInteractions(invalidation);
         }
     }
 
     @Test
-    void snapshotFailureDoesNotInvalidateTheTechnicalSession(CapturedOutput output) throws Exception {
+    void unavailableTechnicalAccessNeverStartsMonitoring() throws Exception {
         var initialize = mock(InitializeIntegrationUseCase.class);
         var invalidation = mock(InvalidateTechnicalAccessUseCase.class);
-        var synchronization = mock(SynchronizeCatalogUseCase.class);
-        when(initialize.initialize()).thenReturn(new InitializationResult(AttemptOutcome.AVAILABLE, "READY"));
-        when(synchronization.synchronize()).thenThrow(new IllegalStateException("fictional-sensitive-detail"));
-        var executor = Executors.newSingleThreadExecutor();
-        try (var runner = new CatalogStartupRunner(initialize, invalidation, synchronization, executor, 3, Duration.ZERO, () -> { })) {
-            runner.onApplicationReady();
-            executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
-            verifyNoInteractions(invalidation);
-            assertThat(output).contains("Catalog snapshot failed; recovery requires restart")
-                    .doesNotContain("fictional-sensitive-detail");
-        }
-    }
-
-    @Test
-    void unavailableTechnicalAccessNeverStartsSnapshot() throws Exception {
-        var initialize = mock(InitializeIntegrationUseCase.class);
-        var invalidation = mock(InvalidateTechnicalAccessUseCase.class);
-        var synchronization = mock(SynchronizeCatalogUseCase.class);
+        var monitoring = mock(Runnable.class);
         when(initialize.initialize()).thenReturn(new InitializationResult(AttemptOutcome.RETRYABLE, "TEMPORARY"));
         var executor = Executors.newSingleThreadExecutor();
-        try (var runner = new CatalogStartupRunner(initialize, invalidation, synchronization, executor, 3, Duration.ZERO, () -> { })) {
+        try (var runner = new CatalogStartupRunner(initialize, invalidation, executor, 3, Duration.ZERO, monitoring)) {
             runner.onApplicationReady();
             executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
             verify(initialize, times(3)).initialize();
             verify(invalidation).invalidate();
-            verifyNoInteractions(synchronization);
+            verifyNoInteractions(monitoring);
         }
     }
 
@@ -112,16 +90,16 @@ class CatalogStartupRunnerTests {
     void stopsAtTheConfiguredTechnicalAttemptBudget(int attempts) throws Exception {
         var initialize = mock(InitializeIntegrationUseCase.class);
         var invalidation = mock(InvalidateTechnicalAccessUseCase.class);
-        var synchronization = mock(SynchronizeCatalogUseCase.class);
+        var monitoring = mock(Runnable.class);
         when(initialize.initialize()).thenReturn(new InitializationResult(AttemptOutcome.RETRYABLE, "TEMPORARY"));
         var executor = Executors.newSingleThreadExecutor();
-        try (var runner = new CatalogStartupRunner(initialize, invalidation, synchronization,
-                executor, attempts, Duration.ZERO, () -> { })) {
+        try (var runner = new CatalogStartupRunner(initialize, invalidation,
+                executor, attempts, Duration.ZERO, monitoring)) {
             runner.onApplicationReady();
             executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
             verify(initialize, times(attempts)).initialize();
             verify(invalidation).invalidate();
-            verifyNoInteractions(synchronization);
+            verifyNoInteractions(monitoring);
         }
     }
 

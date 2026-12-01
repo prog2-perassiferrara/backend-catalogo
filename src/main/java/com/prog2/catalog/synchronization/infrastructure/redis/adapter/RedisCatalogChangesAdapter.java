@@ -24,20 +24,21 @@ import com.prog2.catalog.synchronization.infrastructure.redis.dto.CatalogChangeS
  * Un executor de lectura permite limitar la solicitud completa, no solo cada comando de red.
  * Su tarea solo lee y construye valores; nunca escribe en MySQL después de un timeout.
  */
-public class RedisCatalogChangesAdapter implements CatalogChangesGateway, AutoCloseable {
+public final class RedisCatalogChangesAdapter implements CatalogChangesGateway, AutoCloseable {
     private final Supplier<StringRedisTemplate> templates;
-    private final Supplier<String> namespaces;
+    private static final int BATCH_SIZE = 128;
+    private final String prefix;
     private final JsonMapper json;
     private final CatalogSnapshotResponseMapper entities;
     private final ExecutorService reader;
     private final Duration timeout;
     private final int maxBytes;
 
-    public RedisCatalogChangesAdapter(Supplier<StringRedisTemplate> templates, Supplier<String> namespaces,
+    public RedisCatalogChangesAdapter(Supplier<StringRedisTemplate> templates, String namespace,
             JsonMapper json, CatalogSnapshotResponseMapper entities, ExecutorService reader,
             Duration timeout, int maxBytes) {
         this.templates = templates;
-        this.namespaces = namespaces;
+        this.prefix = namespace.replaceFirst(":\\*?$", "");
         this.json = CatalogJsonMapperFactory.strict(json);
         this.entities = entities;
         this.reader = reader;
@@ -68,9 +69,7 @@ public class RedisCatalogChangesAdapter implements CatalogChangesGateway, AutoCl
     private CatalogChangesBatch read(long baseVersion) {
         try {
             StringRedisTemplate template = templates.get();
-            String prefix = namespaces.get().replaceFirst(":\\*$", "").replaceFirst(":$", "");
             Budget budget = new Budget(maxBytes);
-
 
             CatalogPublication before = publication(template, prefix, budget);
             
@@ -81,21 +80,30 @@ public class RedisCatalogChangesAdapter implements CatalogChangesGateway, AutoCl
             Set<Long> categories = new LinkedHashSet<>();
             Set<Long> professionals = new LinkedHashSet<>();
             Set<Long> schedules = new LinkedHashSet<>();
-            for (long version = baseVersion; version < before.currentVersion(); version++) {
-                long requestedVersion = version + 1;
+            for (long version = baseVersion; version < before.currentVersion();) {
                 checkInterruption();
-                String body = template.opsForValue().get(prefix + ":changes:" + requestedVersion);
-                if (body == null) { throw discontinuity(CatalogRecoveryReason.CHANGE_MISSING); }
-                budget.consume(body);
-                var change = parse(() -> json.readValue(body, CatalogChangeSetResponse.class));
-                if (change == null || change.version() == null || change.version() != requestedVersion || change.changes() == null) {
-                    throw discontinuity(CatalogRecoveryReason.INVALID_REMOTE_DATA);
+                int count = (int) Math.min(BATCH_SIZE, before.currentVersion() - version);
+                long first = version + 1;
+                var keys = java.util.stream.LongStream.range(0, count)
+                        .mapToObj(offset -> prefix + ":changes:" + (first + offset)).toList();
+                var bodies = template.opsForValue().multiGet(keys);
+                if (bodies == null || bodies.size() != count) {
+                    throw discontinuity(CatalogRecoveryReason.CHANGE_MISSING);
                 }
-                addIds(categories, change.changes().professionalCategories());
-                addIds(professionals, change.changes().professionals());
-                addIds(schedules, change.changes().weeklySchedules());
+                for (String body : bodies) {
+                    long expected = ++version;
+                    if (body == null) throw discontinuity(CatalogRecoveryReason.CHANGE_MISSING);
+                    budget.consume(body);
+                    var change = parse(() -> json.readValue(body, CatalogChangeSetResponse.class));
+                    if (change == null || change.version() == null || change.version() != expected
+                            || change.changes() == null) {
+                        throw discontinuity(CatalogRecoveryReason.INVALID_REMOTE_DATA);
+                    }
+                    addIds(categories, change.changes().professionalCategories());
+                    addIds(professionals, change.changes().professionals());
+                    addIds(schedules, change.changes().weeklySchedules());
+                }
             }
-
 
             var categoryValues = load(template, prefix + ":professional-categories", categories, budget,
                     body -> entities.category(json.readValue(body, ProfessionalCategoryResponse.class)), ProfessionalCategory::id);
@@ -109,11 +117,9 @@ public class RedisCatalogChangesAdapter implements CatalogChangesGateway, AutoCl
                 throw discontinuity(CatalogRecoveryReason.PUBLICATION_CHANGED);
             }
 
-
             var batch = new CatalogChangesBatch(baseVersion, before, categoryValues, professionalValues, scheduleValues);
             batch.validate();
             return batch;
-
 
         } catch (RedisConnectionFailureException failure) {
             throw new CatalogSnapshotException(accessDenied(failure) ? SnapshotFailureKind.TERMINAL
@@ -146,9 +152,9 @@ public class RedisCatalogChangesAdapter implements CatalogChangesGateway, AutoCl
             Function<String, T> convert, ToLongFunction<T> identity) {
         List<T> result = new ArrayList<>();
         List<Long> ordered = new ArrayList<>(ids);
-        for (int index = 0; index < ordered.size(); index += 128) {
+        for (int index = 0; index < ordered.size(); index += BATCH_SIZE) {
             checkInterruption();
-            List<Long> part = ordered.subList(index, Math.min(index + 128, ordered.size()));
+            List<Long> part = ordered.subList(index, Math.min(index + BATCH_SIZE, ordered.size()));
             List<String> values = template.<String, String>opsForHash().multiGet(key, part.stream().map(Object::toString).toList());
             for (int i = 0; i < part.size(); i++) {
                 String body = values.get(i);

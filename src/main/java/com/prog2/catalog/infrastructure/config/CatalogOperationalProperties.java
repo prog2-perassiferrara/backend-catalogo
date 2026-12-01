@@ -2,8 +2,7 @@ package com.prog2.catalog.infrastructure.config;
 
 import java.time.Duration;
 
-import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.IncrementalRetrySettings;
-import com.prog2.catalog.synchronization.application.usecases.RecoverCatalogUseCaseImpl.RecoverySettings;
+import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.RetrySettings;
 
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.core.env.Environment;
@@ -14,7 +13,7 @@ import org.springframework.core.env.Environment;
  * reciben sus valores por constructor, sin depender de esta representación.
  */
 public record CatalogOperationalProperties(HttpCycle integration, HttpCycle snapshot,
-        IncrementalRetrySettings incremental, RecoverySettings recovery, Redis redis,
+        RetrySettings incremental, Redis redis,
         Duration kafkaTimeout, Duration monitorInterval) {
 
     /** Presupuesto de intentos y límites independientes de una solicitud HTTP. */
@@ -33,12 +32,8 @@ public record CatalogOperationalProperties(HttpCycle integration, HttpCycle snap
      */
     public static CatalogOperationalProperties from(Environment environment) {
         return new CatalogOperationalProperties(http(environment, "integration"), http(environment, "snapshot"),
-                new IncrementalRetrySettings(positive(environment, "incremental.max-attempts"),
-                        duration(environment, "incremental.retry-delay-ms"),
+                new RetrySettings(duration(environment, "incremental.retry-delay-ms"),
                         duration(environment, "incremental.retry-cooldown-ms")),
-                new RecoverySettings(positive(environment, "recovery.max-cycles"),
-                        duration(environment, "recovery.cycle-delay-ms"),
-                        duration(environment, "recovery.block-delay-ms")),
                 new Redis(duration(environment, "redis.connect-timeout-ms"),
                         duration(environment, "redis.command-timeout-ms"),
                         duration(environment, "redis.read-timeout-ms")),

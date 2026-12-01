@@ -2,7 +2,6 @@ package com.prog2.catalog.synchronization;
 
 import java.sql.Connection;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,25 +26,22 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.test.context.*;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.transaction.TransactionSystemException;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
-import com.prog2.catalog.synchronization.application.usecases.SynchronizeCatalogUseCaseImpl;
 import com.prog2.catalog.synchronization.domain.enums.*;
 import com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException;
 import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
-import com.prog2.catalog.synchronization.infrastructure.persistence.adapter.JpaCatalogSnapshotAdapter;
+import com.prog2.catalog.synchronization.infrastructure.persistence.adapter.JpaCatalogSynchronizationAdapter;
+import com.prog2.catalog.synchronization.infrastructure.persistence.adapter.CatalogTransactions;
 import com.prog2.catalog.synchronization.infrastructure.persistence.entity.CatalogSyncStateEntity;
 import com.prog2.catalog.synchronization.infrastructure.persistence.mapper.CatalogSnapshotPersistenceMapper;
 import com.prog2.catalog.synchronization.infrastructure.persistence.repository.*;
-import com.prog2.catalog.synchronization.infrastructure.persistence.service.TransactionalCatalogSnapshotWriter;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.*;
 
 @Testcontainers
@@ -78,17 +74,15 @@ class CatalogSnapshotPersistenceTests {
     private final CatalogSnapshotRepository repository;
     private final JpaProfessionalCategoryRepository categories;
     private final JpaCatalogSyncStateRepository states;
-    private final TransactionalCatalogSnapshotWriter writer;
     private final JdbcTemplate jdbc;
     private final DataSource dataSource;
 
     CatalogSnapshotPersistenceTests(CatalogSnapshotRepository repository,
             JpaProfessionalCategoryRepository categories, JpaCatalogSyncStateRepository states,
-            TransactionalCatalogSnapshotWriter writer, JdbcTemplate jdbc, DataSource dataSource) {
+            JdbcTemplate jdbc, DataSource dataSource) {
         this.repository = repository;
         this.categories = categories;
         this.states = states;
-        this.writer = writer;
         this.jdbc = jdbc;
         this.dataSource = dataSource;
     }
@@ -239,28 +233,6 @@ class CatalogSnapshotPersistenceTests {
     }
 
     @Test
-    void translatesFailureAfterRealCommitAndReconcilesWithoutWritingTwice() {
-        // La frontera devuelve un error después de que el proxy real haya confirmado.
-        var boundary = mock(TransactionalCatalogSnapshotWriter.class, delegatesTo(writer));
-        doAnswer(invocation -> {
-            writer.replace(invocation.getArgument(0), invocation.getArgument(1));
-            throw new TransactionSystemException("fictional-lost-confirmation");
-        }).when(boundary).replace(any(UUID.class), any(CatalogSnapshot.class));
-        CatalogSnapshotRepository uncertain = new JpaCatalogSnapshotAdapter(boundary);
-        var gateway = mock(CatalogSnapshotGateway.class);
-        when(gateway.fetch("fictional-access")).thenReturn(SnapshotFixtures.snapshot(7, 1));
-        var access = mock(TechnicalAccessGateway.class);
-        when(access.getToken()).thenReturn("fictional-access");
-        var cycle = new SynchronizeCatalogUseCaseImpl(gateway, uncertain, access, Clock.systemUTC(), 3, Duration.ZERO, new com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard());
-
-        assertThat(cycle.synchronize().phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        assertCopy(7, 1);
-        verify(boundary).replace(any(UUID.class), any(CatalogSnapshot.class));
-        verify(gateway).fetch("fictional-access");
-        assertThat(repository.getState().phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-    }
-
-    @Test
     void terminalReportingCannotOverwriteACommitThatFinishedMeanwhile() {
         UUID runId = UUID.randomUUID();
         repository.beginAttempt(runId, SnapshotFixtures.TIME);
@@ -311,7 +283,7 @@ class CatalogSnapshotPersistenceTests {
     @EnableAutoConfiguration
     @EntityScan(basePackageClasses = CatalogSyncStateEntity.class)
     @EnableJpaRepositories(basePackageClasses = JpaCatalogSyncStateRepository.class)
-    @Import({TransactionalCatalogSnapshotWriter.class, JpaCatalogSnapshotAdapter.class,
+    @Import({CatalogTransactions.class, JpaCatalogSynchronizationAdapter.class,
             CatalogSnapshotPersistenceMapper.class})
     static class PersistenceConfiguration {
         @Bean

@@ -1,6 +1,6 @@
 package com.prog2.catalog.synchronization;
 
-import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.IncrementalRetrySettings;
+import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.RetrySettings;
 
 import java.time.*;
 import java.util.*;
@@ -84,7 +84,7 @@ class CatalogNotificationConsumerTests {
         redisFactory=IncrementalFixtures.factory(REDIS);
         var redis=new StringRedisTemplate(redisFactory);
         IncrementalFixtures.publish(redis,10,1);
-        gateway=new RedisCatalogChangesAdapter(() -> redis,() -> "catedra:sync:*",json,
+        gateway=new RedisCatalogChangesAdapter(() -> redis,"catedra:sync:*",json,
                 new CatalogSnapshotResponseMapper(json),Executors.newSingleThreadExecutor(),Duration.ofSeconds(3),8192);
         String topic="fictional.catalog."+UUID.randomUUID();
         settings=new TestSettings(KAFKA.getBootstrapServers(),"fictional-group-"+UUID.randomUUID(),topic);
@@ -103,9 +103,9 @@ class CatalogNotificationConsumerTests {
     }
 
     private UpdateCatalogUseCase useCase(CatalogUpdateRepository repository) {
-        var recovery=mock(RecoverCatalogUseCase.class);
-        when(recovery.resume()).thenReturn(Optional.empty());
-        return new UpdateCatalogUseCaseImpl(gateway, repository, recovery, mock(TechnicalAccessGateway.class), clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
+        var recovery=mock(SynchronizeCatalogUseCase.class);
+
+        return new UpdateCatalogUseCaseImpl(gateway, repository, recovery, mock(TechnicalAccessGateway.class), clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), new CatalogSynchronizationGuard());
     }
     private void start(UpdateCatalogUseCase useCase) {
         if (consumerContext != null) consumerContext.close();

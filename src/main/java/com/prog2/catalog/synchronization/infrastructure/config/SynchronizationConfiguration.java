@@ -15,9 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 import com.prog2.catalog.infrastructure.config.IntegrationProperties;
 import com.prog2.catalog.infrastructure.config.CatalogOperationalProperties;
 import com.prog2.catalog.synchronization.application.usecases.SynchronizeCatalogUseCaseImpl;
-import com.prog2.catalog.synchronization.application.usecases.RecoverCatalogUseCaseImpl;
 import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl;
-import com.prog2.catalog.synchronization.domain.ports.in.RecoverCatalogUseCase;
 import com.prog2.catalog.synchronization.domain.ports.in.UpdateCatalogUseCase;
 import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
 import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
@@ -43,24 +41,16 @@ public class SynchronizationConfiguration {
     @Bean(destroyMethod = "close")
     RedisCatalogChangesAdapter catalogChangesGateway(StringRedisTemplate redis, @Value("${CATALOG_REDIS_NAMESPACE}") String namespace, JsonMapper json,
             CatalogSnapshotResponseMapper entities, CatalogOperationalProperties operational) {
-        return new RedisCatalogChangesAdapter(() -> redis, () -> namespace, json, entities,
+        return new RedisCatalogChangesAdapter(() -> redis, namespace, json, entities,
                 Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon(true).name("catalog-redis-reader").factory()),
                 operational.redis().readTimeout(), 8 * 1024 * 1024);
     }
 
     @Bean
-    RecoverCatalogUseCase recoverCatalogUseCase(SynchronizeCatalogUseCase snapshots, CatalogUpdateRepository repository,
-            TechnicalAccessGateway access, Clock clock, CatalogSynchronizationGuard catalogSynchronizationLock,
-            CatalogOperationalProperties operational) {
-        return new RecoverCatalogUseCaseImpl(snapshots, repository, access, clock,
-                operational.recovery(), catalogSynchronizationLock);
-    }
-
-    @Bean
     UpdateCatalogUseCase updateCatalogUseCase(CatalogChangesGateway changes, CatalogUpdateRepository repository,
-            RecoverCatalogUseCase recovery, TechnicalAccessGateway access,
+            SynchronizeCatalogUseCase snapshots, TechnicalAccessGateway access,
             Clock clock, CatalogSynchronizationGuard catalogSynchronizationLock, CatalogOperationalProperties operational) {
-        return new UpdateCatalogUseCaseImpl(changes, repository, recovery, access, clock,
+        return new UpdateCatalogUseCaseImpl(changes, repository, snapshots, access, clock,
                 operational.incremental(), catalogSynchronizationLock);
     }
 

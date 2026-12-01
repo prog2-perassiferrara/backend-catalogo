@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,13 @@ import org.testcontainers.mysql.MySQLContainer;
 import com.prog2.catalog.integration.TechnicalIntegrationTestServer;
 import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
 import com.prog2.catalog.security.JwtTestTokens;
+import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
+import com.prog2.catalog.synchronization.domain.enums.CatalogRecoveryReason;
 import com.prog2.catalog.synchronization.domain.enums.SynchronizationPhase;
+import com.prog2.catalog.synchronization.domain.exception.CatalogDiscontinuityException;
+import com.prog2.catalog.synchronization.domain.model.CatalogChangesBatch;
+import com.prog2.catalog.synchronization.domain.model.CatalogPublication;
+import com.prog2.catalog.synchronization.infrastructure.redis.adapter.RedisCatalogChangesAdapter;
 import com.prog2.catalog.synchronization.domain.ports.out.CatalogSnapshotRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,7 +55,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ExtendWith(OutputCaptureExtension.class)
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @org.springframework.test.context.bean.override.mockito.MockitoBean(
-        types = com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor.class)
+        types = {CatalogRemoteClients.class, RedisCatalogChangesAdapter.class})
 class CatalogApplicationTests {
 
     private static final String TEST_PASSWORD = "fictional-test-password";
@@ -146,7 +153,7 @@ class CatalogApplicationTests {
 
     @Test
     @Timeout(30)
-    void eachRestartDownloadsANewSnapshotEvenWhenAConsistentCopyAlreadyExists() throws Exception {
+    void eachRestartChecksTheConfirmedCopyWithoutDownloadingAnotherSnapshot() throws Exception {
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(jdbc.queryForObject("SELECT applied_version FROM catalog_sync_state WHERE id = 1",
                         Long.class)).isEqualTo(7L));
@@ -158,23 +165,22 @@ class CatalogApplicationTests {
             settings.put("CATEDRA_BASE_URL", central.baseUrl().toString());
             settings.put("server.port", "0");
             for (int restart = 0; restart < 2; restart++) {
-                UUID oldRunId = previous;
                 java.util.concurrent.ScheduledExecutorService scheduler;
                 try (var context = application(WebApplicationType.SERVLET).run(arguments(settings))) {
                     scheduler = context.getBean("catalogCheckScheduler", java.util.concurrent.ScheduledExecutorService.class);
                     var repository = context.getBean(CatalogSnapshotRepository.class);
                     org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
                         var state = repository.getState();
-                        assertThat(state.phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-                        assertThat(state.appliedRunId()).isNotEqualTo(oldRunId);
+                        var redis = context.getBean(RedisCatalogChangesAdapter.class);
+                        org.mockito.Mockito.verify(redis, org.mockito.Mockito.atLeastOnce()).readSince(7L);
+                        assertThat(state.phase()).isEqualTo(SynchronizationPhase.CURRENT);
+                        assertThat(state.appliedRunId()).isEqualTo(previous);
                     });
-                    previous = repository.getState().appliedRunId();
                 }
                 assertThat(scheduler.isShutdown()).isTrue();
             }
             assertThat(central.requests()).extracting(TechnicalIntegrationTestServer.Request::path)
-                    .containsExactly("/api/authenticate", "/api/synchronization/snapshot",
-                            "/api/authenticate", "/api/synchronization/snapshot");
+                    .containsExactly("/api/authenticate", "/api/authenticate");
         }
     }
 
@@ -190,7 +196,7 @@ class CatalogApplicationTests {
             Map<String, String> settings = validSettings();
             settings.put("CATEDRA_BASE_URL", central.baseUrl().toString());
             settings.put("server.port", "0");
-            try (var context = application(WebApplicationType.SERVLET).run(arguments(settings))) {
+            try (var context = application(WebApplicationType.SERVLET, true).run(arguments(settings))) {
                 var repository = context.getBean(CatalogSnapshotRepository.class);
                 org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                         assertThat(repository.getState().phase()).isEqualTo(SynchronizationPhase.FAILED));
@@ -351,6 +357,10 @@ class CatalogApplicationTests {
     }
 
     private static SpringApplication application(WebApplicationType type) {
+        return application(type, false);
+    }
+
+    private static SpringApplication application(WebApplicationType type, boolean discontinuity) {
         SpringApplication application = new SpringApplication(CatalogApplication.class);
         application.setWebApplicationType(type);
         StandardEnvironment environment = new StandardEnvironment();
@@ -358,10 +368,20 @@ class CatalogApplicationTests {
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         application.setEnvironment(environment);
-        // Estas regresiones verifican CU-01 con REST ficticio. Kafka/Redis se prueban por separado.
-        application.addInitializers(context -> context.addBeanFactoryPostProcessor(factory ->
-                factory.registerSingleton("catalogSynchronizationMonitor", org.mockito.Mockito.mock(
-                        com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor.class))));
+        // Mantener el monitor real y controlar solo las fronteras de Redis y Kafka.
+        application.addInitializers(context -> context.addBeanFactoryPostProcessor(factory -> {
+            var changes = org.mockito.Mockito.mock(RedisCatalogChangesAdapter.class);
+            org.mockito.Mockito.when(changes.readSince(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(call -> {
+                if (discontinuity) {
+                    throw new CatalogDiscontinuityException(CatalogRecoveryReason.CHANGE_MISSING);
+                }
+                long version = call.getArgument(0);
+                return new CatalogChangesBatch(version, new CatalogPublication(version, version, Instant.now()),
+                        List.of(), List.of(), List.of());
+            });
+            factory.registerSingleton("catalogChangesGateway", changes);
+            factory.registerSingleton("catalogRemoteClients", org.mockito.Mockito.mock(CatalogRemoteClients.class));
+        }));
         return application;
     }
 

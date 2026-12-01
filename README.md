@@ -12,7 +12,7 @@ MySQL 8.4.8, JPA/Hibernate y Flyway. Incluye health y pruebas de integración.
 Incluye autenticación técnica ante cátedra y configuración de integración en memoria.
 Valida JWT RS256 de Turnos y entrega el token técnico mediante un endpoint protegido.
 La emisión de JWT y el registro/login de usuarios corresponden a Turnos.
-Descarga un snapshot en cada arranque y mantiene la copia local mediante Kafka,
+Descarga un snapshot cuando falta una copia confirmada y mantiene la copia local mediante Kafka,
 Redis y comprobaciones periódicas; recupera discontinuidades con otro snapshot.
 Expone profesional/agendas vigentes a Turnos y estado funcional diferenciado para Turnos y KMP.
 
@@ -76,8 +76,7 @@ con un diagnóstico que identifica la propiedad sin mostrar su valor.
 | --- | --- |
 | `CATALOG_INTEGRATION_` | `MAX_ATTEMPTS=3`, `RETRY_DELAY_MS=5000`, `CONNECT_TIMEOUT_MS=5000`, `READ_TIMEOUT_MS=5000`, `REQUEST_TIMEOUT_MS=10000` |
 | `CATALOG_SNAPSHOT_` | `MAX_ATTEMPTS=3`, `RETRY_DELAY_MS=5000`, `CONNECT_TIMEOUT_MS=5000`, `READ_TIMEOUT_MS=10000`, `REQUEST_TIMEOUT_MS=20000` |
-| `CATALOG_INCREMENTAL_` | `MAX_ATTEMPTS=3`, `RETRY_DELAY_MS=5000`, `RETRY_COOLDOWN_MS=30000` |
-| `CATALOG_RECOVERY_` | `MAX_CYCLES=3`, `CYCLE_DELAY_MS=30000`, `BLOCK_DELAY_MS=300000` |
+| `CATALOG_INCREMENTAL_` | `RETRY_DELAY_MS=5000`, `RETRY_COOLDOWN_MS=30000` |
 | `CATALOG_REDIS_` | `CONNECT_TIMEOUT_MS=5000`, `COMMAND_TIMEOUT_MS=5000`, `READ_TIMEOUT_MS=20000` |
 | `CATALOG_KAFKA_` | `TIMEOUT_MS=10000` |
 | `CATALOG_MONITOR_` | `INTERVAL_MS=30000` |
@@ -87,10 +86,9 @@ Todos aceptan enteros de 1 a 2147483647. El sufijo `MS` indica milisegundos;
 espera de respuesta y solicitud completa. Redis separa conexión, comando y lote
 completo. Kafka comparte el timeout de solicitud, API y commit de offset.
 
-Incrementos usan `RETRY_DELAY_MS` entre intentos y al esperar una notificación
-aún no cubierta; `RETRY_COOLDOWN_MS` habilita la siguiente oportunidad tras un
-fallo. Recuperación usa `MAX_CYCLES` por bloque, `CYCLE_DELAY_MS` entre ciclos
-y `BLOCK_DELAY_MS` tras agotar el bloque. El monitor espera `INTERVAL_MS` después
+Incrementos usan `RETRY_DELAY_MS` si el aviso llegó antes de la publicación;
+`RETRY_COOLDOWN_MS` habilita la siguiente oportunidad tras un fallo incremental
+o un ciclo de reconstrucción temporalmente fallido. El monitor espera `INTERVAL_MS` después
 de completar cada comprobación. Un intervalo superior a la vigencia de 60 s
 puede dejar el catálogo en `STALE` entre comprobaciones; no cambia esa regla.
 
@@ -195,16 +193,17 @@ esos servicios se comprueba durante la sincronización.
 
 ## Carga completa del catálogo
 
-Después del acceso técnico disponible, el mismo hilo solicita
-`GET /api/synchronization/snapshot`, incluso si MySQL ya conserva una copia.
-No hace otro login. Valida campos, tipos, IDs únicos y referencias antes de guardar;
+Cuando hay acceso técnico, el monitor comprueba enseguida el estado de MySQL.
+Si existe una copia confirmada, la usa como base y consulta Redis. Si falta la copia
+o no se puede continuar desde su versión, solicita `GET /api/synchronization/snapshot`
+con el token técnico disponible. Valida campos, tipos, IDs únicos y referencias antes de guardar;
 conserva también las entidades deshabilitadas y rechaza versiones menores.
 
 La descarga tiene límites de 5 s de conexión, 10 s de lectura, 20 s globales y
 8 MiB de respuesta. Por defecto su ciclo admite tres intentos totales, con pausas de 5 s,
 para fallos temporales de HTTP o persistencia. Si ya obtuvo una copia válida,
-reintenta guardarla sin volver a descargarla. Al agotar el límite se recupera
-automáticamente en el próximo arranque.
+reintenta guardarla sin volver a descargarla. Ante un fallo temporal, el monitor
+permite otro ciclo con los límites de recuperación.
 
 Categorías, profesionales, horarios y versión se reemplazan en una transacción.
 Un fallo anterior al commit conserva la copia previa. Si se pierde la confirmación,
@@ -212,7 +211,7 @@ se consulta el identificador de aplicación antes de repetir: un timeout no demu
 rollback. `catalog_sync_state` conserva la versión y último resultado; una versión
 nula significa ausencia de copia, distinta de un snapshot vacío aplicado.
 
-Los logs muestran `Catalog snapshot: SNAPSHOT_APPLIED` o un diagnóstico seguro.
+Los logs muestran `Catalog tracking: SNAPSHOT_APPLIED` o un diagnóstico seguro.
 Ese estado confirma consistencia en una versión, no vigencia continua frente a
 cambios centrales posteriores. Durante carga o fallo se conserva la copia anterior;
 las búsquedas y consultas de estado permiten advertir a KMP y
@@ -250,12 +249,12 @@ impide superponer snapshot, incrementos y recuperación y admite consultas concu
 la red y las pausas no
 mantienen una transacción MySQL abierta.
 
-Por defecto, los incrementos admiten tres intentos con pausas de 5 s y una nueva oportunidad
-no antes de 30 s al agotarlos. Una discontinuidad activa CU-03 y reutiliza el ciclo
-de snapshot: hasta tres ciclos por bloque, separados 30 s; después espera 5 min
-y habilita otro bloque. Mensajes adicionales no eliminan esas esperas. El fallo
-permanente o el acceso técnico inutilizable detienen la repetición hasta reiniciar.
-Un corte temporal de Redis no provoca reconstrucciones continuas.
+El incremental realiza un intento por disparo. Tras un fallo temporal, el monitor
+o la reentrega Kafka pueden iniciar otro intento después de la pausa configurada
+(30 s por defecto). La reconstrucción usa el mismo plazo entre ciclos. El snapshot
+conserva sus intentos acotados de descarga y escritura. Todo nuevo intento incremental
+parte de la versión confirmada en MySQL. El fallo permanente o el acceso técnico
+inutilizable detienen la repetición hasta reiniciar.
 
 `V3__catalog_updates.sql` añade recibos/rechazos y las columnas `observed_version`
 y `last_checked_at`. `CURRENT` significa versión comprobada en ese instante,

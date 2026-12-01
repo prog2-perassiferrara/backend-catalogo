@@ -1,6 +1,7 @@
 package com.prog2.catalog.synchronization;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,7 +32,7 @@ class CatalogRedisChangesTests {
     }
     @AfterEach void close() { factory.destroy(); }
     private RedisCatalogChangesAdapter adapter(StringRedisTemplate source,int bytes) {
-        return new RedisCatalogChangesAdapter(() -> source,() -> "catedra:sync:*",json,
+        return new RedisCatalogChangesAdapter(() -> source,"catedra:sync:*",json,
                 new CatalogSnapshotResponseMapper(json),Executors.newSingleThreadExecutor(),Duration.ofSeconds(3),bytes);
     }
 
@@ -67,6 +68,17 @@ class CatalogRedisChangesTests {
         }
     }
 
+    @Test void detectsAGapAtTheStartOfTheSecondBatch() {
+        IncrementalFixtures.publish(redisTemplate, 137, 1);
+        try (var adapter = adapter(redisTemplate, 64 * 1024)) {
+            assertThat(adapter.readSince(7).publication().currentVersion()).isEqualTo(137);
+            redisTemplate.delete("catedra:sync:changes:136");
+            assertThatThrownBy(() -> adapter.readSince(7))
+                    .isInstanceOfSatisfying(CatalogDiscontinuityException.class,
+                            failure -> assertThat(failure.reason()).isEqualTo(CatalogRecoveryReason.CHANGE_MISSING));
+        }
+    }
+
     @Test void rejectsMissingEntitiesAndWrongJsonTypesInsteadOfOmittingThem() {
         redisTemplate.opsForHash().delete("catedra:sync:professionals","101");
         try(var adapter=adapter(redisTemplate,8192)) {
@@ -83,10 +95,10 @@ class CatalogRedisChangesTests {
         ValueOperations<String,String> values=spy(redisTemplate.opsForValue());
         doReturn(values).when(observed).opsForValue();
         doAnswer(call -> {
-            String previous=redisTemplate.opsForValue().get("catedra:sync:changes:8");
+            var previous=redisTemplate.opsForValue().multiGet(call.getArgument(0));
             IncrementalFixtures.publish(redisTemplate,11,1);
             return previous;
-        }).when(values).get("catedra:sync:changes:8");
+        }).when(values).multiGet(List.of("catedra:sync:changes:8", "catedra:sync:changes:9", "catedra:sync:changes:10"));
         try(var adapter=adapter(observed,8192)) {
             assertThatThrownBy(() -> adapter.readSince(7)).isInstanceOfSatisfying(CatalogDiscontinuityException.class,
                     failure -> assertThat(failure.reason()).isEqualTo(CatalogRecoveryReason.PUBLICATION_CHANGED));
@@ -104,7 +116,7 @@ class CatalogRedisChangesTests {
             try { blocked.await(); }
             catch(InterruptedException _) { interrupted.countDown(); Thread.currentThread().interrupt(); }
             return redisTemplate;
-        },() -> "catedra:sync",json,new CatalogSnapshotResponseMapper(json),
+        },"catedra:sync",json,new CatalogSnapshotResponseMapper(json),
                 Executors.newSingleThreadExecutor(),Duration.ofMillis(100),8192)) {
             assertThatThrownBy(() -> adapter.readSince(7)).isInstanceOfSatisfying(CatalogSnapshotException.class,
                     failure -> assertThat(failure.kind()).isEqualTo(SnapshotFailureKind.TEMPORARY));

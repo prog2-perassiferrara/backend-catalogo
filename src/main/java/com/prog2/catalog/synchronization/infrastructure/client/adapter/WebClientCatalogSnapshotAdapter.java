@@ -1,17 +1,15 @@
 package com.prog2.catalog.synchronization.infrastructure.client.adapter;
 
+import com.prog2.catalog.infrastructure.client.HttpTransport;
 import java.net.URI;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import io.netty.channel.ChannelOption;
 import io.netty.handler.timeout.ReadTimeoutException;
 import org.springframework.core.io.buffer.DataBufferLimitException;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
-import reactor.netty.http.client.HttpClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.prog2.catalog.synchronization.domain.enums.SnapshotFailureKind;
@@ -41,11 +39,7 @@ public class WebClientCatalogSnapshotAdapter implements CatalogSnapshotGateway {
         this.snapshotMapper = snapshotMapper;
         this.jsonMapper = jsonMapper;
         this.requestTimeout = requestTimeout;
-        HttpClient http = HttpClient.create()
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connectTimeout.toMillis()))
-                .responseTimeout(readTimeout).disableRetry(true);
-        client = WebClient.builder().baseUrl(baseUrl.toString())
-                .clientConnector(new ReactorClientHttpConnector(http))
+        client = HttpTransport.client(baseUrl, connectTimeout, readTimeout)
                 .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(maxBytes)).build();
     }
 
@@ -90,17 +84,7 @@ public class WebClientCatalogSnapshotAdapter implements CatalogSnapshotGateway {
         if (payload.status() == 401) {
             return failure(SnapshotFailureKind.UNAUTHORIZED, "TECHNICAL_ACCESS_REJECTED");
         }
-        // El anexo permite cuerpos sin code. Se reconoce únicamente un código
-        // contractual conocido.
-        String code = "";
-        try {
-            var node = jsonMapper.readTree(payload.body());
-            if (node != null && node.path("code").isString()) {
-                code = node.path("code").asString();
-            }
-        } catch (RuntimeException _) {
-            // No interpretar detail ni registrar el cuerpo.
-        }
+        String code = HttpTransport.errorCode(jsonMapper, payload.body());
         if ((payload.status() == 403 || payload.status() == 404)
                 && "STUDENT_INTEGRATION_NOT_FOUND".equals(code)) {
             return failure(SnapshotFailureKind.TERMINAL, "INTEGRATION_NOT_FOUND");

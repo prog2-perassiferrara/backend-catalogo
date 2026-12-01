@@ -1,6 +1,6 @@
 package com.prog2.catalog.synchronization;
 
-import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.IncrementalRetrySettings;
+import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.RetrySettings;
 
 import java.time.Duration;
 import java.util.*;
@@ -153,7 +153,7 @@ class CatalogQueryConcurrencyTests {
         var restarted = new GetProfessionalAgendaUseCaseImpl(repository, access, freshGuard, policy);
         assertThatThrownBy(() -> restarted.get(101)).isInstanceOf(CatalogQueryException.class);
         var check = new UpdateCatalogUseCaseImpl(version -> new CatalogChangesBatch(version,
-                new CatalogPublication(version, 1, data.clock.instant()), List.of(), List.of(), List.of()), data.updates, recovery(), access, data.clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), freshGuard);
+                new CatalogPublication(version, 1, data.clock.instant()), List.of(), List.of(), List.of()), data.updates, recovery(), access, data.clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), freshGuard);
         assertThat(check.check().phase()).isEqualTo(SynchronizationPhase.CURRENT);
         assertThat(restarted.get(101).catalog().appliedVersion()).isEqualTo(8);
     }
@@ -165,12 +165,12 @@ class CatalogQueryConcurrencyTests {
         }
         var batch = new CatalogChangesBatch(7, new CatalogPublication(8, 1, data.clock.instant()),
                 snapshot.professionalCategories(), snapshot.professionals(), snapshot.weeklySchedules());
-        return new UpdateCatalogUseCaseImpl(_ -> batch, data.updates, recovery(), access, data.clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), data.guard).check().phase();
+        return new UpdateCatalogUseCaseImpl(_ -> batch, data.updates, recovery(), access, data.clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), data.guard).check().phase();
     }
 
-    private static RecoverCatalogUseCase recovery() {
-        var recovery = mock(RecoverCatalogUseCase.class);
-        when(recovery.resume()).thenReturn(Optional.empty());
+    private static SynchronizeCatalogUseCase recovery() {
+        var recovery = mock(SynchronizeCatalogUseCase.class);
+
         return recovery;
     }
 

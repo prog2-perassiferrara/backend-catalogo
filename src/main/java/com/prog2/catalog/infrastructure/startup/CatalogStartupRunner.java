@@ -14,10 +14,9 @@ import com.prog2.catalog.integration.domain.enums.AttemptOutcome;
 import com.prog2.catalog.integration.domain.model.InitializationResult;
 import com.prog2.catalog.integration.domain.ports.in.InitializeIntegrationUseCase;
 import com.prog2.catalog.integration.domain.ports.in.InvalidateTechnicalAccessUseCase;
-import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
 
 /**
- * Coordina acceso técnico y snapshot en ese orden, en un único executor dedicado.
+ * Prepara el acceso técnico y activa el ciclo compartido de sincronización.
  * Recibe el evento de Spring cuando la aplicación está lista y delega la evaluación al caso de uso.
  * La espera ocupa el hilo de integración; el servidor HTTP permanece activo.
  * Tras un fallo terminal o el agotamiento del límite, la recuperación requiere reiniciar Catálogo.
@@ -30,15 +29,13 @@ public class CatalogStartupRunner implements AutoCloseable {
     private final InitializeIntegrationUseCase initializeUseCase;
     /** Puerto público para cerrar acceso al agotar el ciclo técnico. */
     private final InvalidateTechnicalAccessUseCase invalidation;
-    /** Carga completa, ejecutada solo después del acceso técnico disponible. */
-    private final SynchronizeCatalogUseCase synchronization;
     /** Ejecutor dedicado, cuyo cierre queda a cargo de este coordinador. */
     private final ExecutorService executor;
     /** Cantidad máxima, incluido el primer intento. */
     private final int maxAttempts;
     /** Pausa entre intentos recuperables, aplicada solo si queda otro intento. */
     private final Duration retryDelay;
-    /** Activa el seguimiento después del ciclo inicial; comprueba copia y acceso. */
+    /** Activa el seguimiento y su primera comprobación sin demora. */
     private final Runnable monitoring;
     private Future<?> task;
 
@@ -56,13 +53,6 @@ public class CatalogStartupRunner implements AutoCloseable {
     private void runStartup() {
         if (!initializeTechnicalAccess() || Thread.currentThread().isInterrupted()) {
             return;
-        }
-        try {
-            var result = synchronization.synchronize();
-            LOGGER.info("Catalog snapshot: {} ({})", result.phase(), result.safeDiagnostic());
-        } catch (RuntimeException _) {
-            // Un fallo local de snapshot no revoca por sí mismo un acceso técnico utilizable.
-            LOGGER.error("Catalog snapshot failed; recovery requires restart");
         }
         if (!Thread.currentThread().isInterrupted()) { monitoring.run(); }
     }

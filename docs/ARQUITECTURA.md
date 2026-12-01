@@ -59,9 +59,9 @@ flowchart TD
 
 Dominio no depende de JPA, HTTP, Kafka o Spring; aplicación consume puertos.
 `@Component` e inyección por constructor no cambian esa dirección de dependencias.
-Los adaptadores invocan writers separados detrás del proxy `@Transactional`, de
-modo que también traducen errores del commit. El lector usa `REPEATABLE_READ`
-para entregar datos y metadata de una misma instantánea SQL. El guard compartido
+`CatalogTransactions` abre las unidades SQL con `@Transactional`. Los adaptadores
+JPA reciben el resultado tras el commit y traducen sus errores. El adaptador de consultas usa `REPEATABLE_READ` para entregar datos
+y metadata de una misma instantánea SQL. El guard compartido
 coordina lectores y ciclos exclusivos; la red y las pausas no mantienen abierta
 una transacción SQL.
 
@@ -158,8 +158,9 @@ técnica y sus secretos permanecen en memoria/configuración externa, no en esta
 
 ## Sincronización, idempotencia y recuperación
 
-1. **Snapshot:** tras obtener acceso técnico se descarga y valida una copia en cada
-   arranque. Categorías, profesionales, horarios y versión se reemplazan juntos;
+1. **Snapshot:** tras obtener acceso técnico, el arranque inicia una comprobación
+   inmediata. Con copia confirmada, comprueba su versión contra Redis. Sin copia, o ante
+   discontinuidad, solicita un snapshot. Categorías, profesionales, horarios y versión se reemplazan juntos;
    un rollback conserva la copia anterior. Ante commit incierto se relee el ID de
    aplicación antes de repetir. [Estrategia y límites](../README.md#carga-completa-del-catálogo),
    [PLAN histórico de snapshot](features/snapshot-catalogo/PLAN.md).
@@ -185,10 +186,9 @@ asignados, suministrados por entorno. La sesión técnica REST se obtiene por lo
 y permanece en memoria.
 
 Detalles de incrementos/recovery y sus límites: [README](../README.md#incrementos-y-recuperación),
-[PLAN histórico](features/sincronizacion-incremental/PLAN.md). Si el snapshot inicial
-falla sin dejar copia, el monitor no inicia comprobaciones incrementales; se necesita
-reiniciar para otro ciclo inicial. No se promete recuperación ilimitada ni actualidad
-por el solo hecho de recibir un mensaje Kafka.
+[PLAN histórico](features/sincronizacion-incremental/PLAN.md).
+El monitor sigue programando cargas completas tras un fallo temporal sin copia.
+El consumidor se habilita cuando hay una copia confirmada y el acceso sigue utilizable.
 
 `CURRENT` es una evaluación temporal, no la fase de snapshot aplicada ni una promesa
 indefinida. Requiere copia confirmada, versiones aplicada/observada iguales, acceso

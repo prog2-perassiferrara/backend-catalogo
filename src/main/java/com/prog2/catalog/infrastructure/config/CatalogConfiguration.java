@@ -12,7 +12,6 @@ import com.prog2.catalog.infrastructure.startup.CatalogStartupRunner;
 import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
 import com.prog2.catalog.integration.domain.ports.in.InitializeIntegrationUseCase;
 import com.prog2.catalog.integration.domain.ports.in.InvalidateTechnicalAccessUseCase;
-import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
 
 /**
  * Proporciona las propiedades locales de cátedra y el reloj UTC compartidos por el backend.
@@ -50,9 +49,9 @@ public class CatalogConfiguration {
 
     @Bean(destroyMethod = "close")
     CatalogStartupRunner catalogStartupRunner(InitializeIntegrationUseCase initialize,
-            InvalidateTechnicalAccessUseCase invalidation, SynchronizeCatalogUseCase synchronization,
+            InvalidateTechnicalAccessUseCase invalidation,
             CatalogSynchronizationMonitor monitoring, CatalogOperationalProperties operational) {
-        return new CatalogStartupRunner(initialize, invalidation, synchronization,
+        return new CatalogStartupRunner(initialize, invalidation,
                 Executors.newSingleThreadExecutor(Thread.ofPlatform().name("catalog-integration").factory()),
                 operational.integration().maxAttempts(), operational.integration().retryDelay(), monitoring::start);
     }

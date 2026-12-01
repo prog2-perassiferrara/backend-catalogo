@@ -1,8 +1,7 @@
 package com.prog2.catalog.synchronization;
 
-import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.IncrementalRetrySettings;
+import com.prog2.catalog.synchronization.application.usecases.UpdateCatalogUseCaseImpl.RetrySettings;
 
-import com.prog2.catalog.synchronization.application.usecases.RecoverCatalogUseCaseImpl.RecoverySettings;
 
 import java.time.*;
 import java.util.*;
@@ -24,17 +23,17 @@ class CatalogIncrementalSynchronizationTests {
     private final CatalogChangesGateway changes=mock(CatalogChangesGateway.class);
     private final CatalogUpdateRepository repository=mock(CatalogUpdateRepository.class);
     private final CatalogSnapshotRepository snapshots=mock(CatalogSnapshotRepository.class);
-    private final RecoverCatalogUseCase recovery=mock(RecoverCatalogUseCase.class);
+    private final SynchronizeCatalogUseCase recovery=mock(SynchronizeCatalogUseCase.class);
     private final TechnicalAccessGateway access=mock(TechnicalAccessGateway.class);
     private final Clock clock=mock(Clock.class);
     private final CatalogSynchronizationGuard lock=new CatalogSynchronizationGuard();
     @BeforeEach void setup() {
         when(clock.instant()).thenReturn(SnapshotFixtures.TIME);
         when(repository.getState()).thenReturn(state(7,null));
-        when(recovery.resume()).thenReturn(Optional.empty());
+
     }
     private UpdateCatalogUseCaseImpl useCase() {
-        return new UpdateCatalogUseCaseImpl(changes, repository, recovery, access, clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), lock);
+        return new UpdateCatalogUseCaseImpl(changes, repository, recovery, access, clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), lock);
     }
     private static CatalogState state(long version,UUID run) {
         return new CatalogState(version,run,SnapshotFixtures.TIME,SnapshotFixtures.TIME,run,
@@ -50,24 +49,24 @@ class CatalogIncrementalSynchronizationTests {
         verify(repository,never()).recordCovered(any());
     }
 
-    @Test void temporaryFailureHasThreeAttemptsAndANextOpportunityThatMessagesCannotAdvance() {
+    @Test void temporaryFailureSetsANextOpportunityThatMessagesCannotAdvance() {
         when(changes.readSince(7)).thenThrow(new CatalogSnapshotException(SnapshotFailureKind.TEMPORARY,"FICTIONAL_NETWORK"));
         var useCase=useCase();
         assertThat(useCase.check().retryAt()).isEqualTo(SnapshotFixtures.TIME.plusSeconds(30));
         when(clock.instant()).thenReturn(SnapshotFixtures.TIME.plusSeconds(29));
         useCase.process(CatalogUpdatePersistenceTests.notice("later-message",10));
-        verify(changes,times(3)).readSince(7);
-        verify(recovery,never()).recover(any());
+        verify(changes).readSince(7);
+        verifyNoInteractions(recovery);
         verify(repository,never()).apply(any(),any(),any());
         when(clock.instant()).thenReturn(SnapshotFixtures.TIME.plusSeconds(30));
         useCase.check();
-        verify(changes,times(6)).readSince(7);
+        verify(changes,times(2)).readSince(7);
     }
 
     @Test void refusesToRepeatAnUncertainWriteWhenMetadataCannotBeRead() {
         when(changes.readSince(7)).thenReturn(CatalogUpdatePersistenceTests.batch(7,10,2));
         when(repository.apply(any(),any(),any())).thenThrow(new CatalogSnapshotException(SnapshotFailureKind.UNCERTAIN,"FICTIONAL_COMMIT"));
-        when(repository.getState()).thenReturn(state(7,null),state(7,null))
+        when(repository.getState()).thenReturn(state(7,null))
                 .thenThrow(new CatalogSnapshotException(SnapshotFailureKind.TEMPORARY,"FICTIONAL_READ"));
         var result=useCase().process(CatalogUpdatePersistenceTests.notice("uncertain",10));
         assertThat(result.recorded()).isFalse();
@@ -104,8 +103,7 @@ class CatalogIncrementalSynchronizationTests {
         var load=mock(SynchronizeCatalogUseCase.class);
         when(load.synchronize()).thenReturn(new SynchronizationResult(SynchronizationPhase.FAILED,3,
                 "FICTIONAL_TEMPORARY",SnapshotFailureKind.TEMPORARY));
-        var actualRecovery=new RecoverCatalogUseCaseImpl(load, repository, access, clock, new RecoverySettings(3, Duration.ofSeconds(30), Duration.ofMinutes(5)), lock);
-        var useCase=new UpdateCatalogUseCaseImpl(changes, repository, actualRecovery, access, clock, new IncrementalRetrySettings(3, Duration.ZERO, Duration.ofSeconds(30)), lock);
+        var useCase=new UpdateCatalogUseCaseImpl(changes, repository, load, access, clock, new RetrySettings(Duration.ZERO, Duration.ofSeconds(30)), lock);
         when(changes.readSince(7)).thenThrow(new CatalogDiscontinuityException(CatalogRecoveryReason.CHANGE_MISSING));
         assertThat(useCase.process(CatalogUpdatePersistenceTests.notice("missing",10)).phase()).isEqualTo(SynchronizationPhase.RECOVERY_WAITING);
         useCase.process(CatalogUpdatePersistenceTests.notice("another-message",11));
@@ -137,18 +135,21 @@ class CatalogIncrementalSynchronizationTests {
         }
     }
 
-    @Test void retriesALocalTemporaryFailureWithTheSameValidatedCandidateAndRunId() {
+    @Test void nextCheckReadsThePersistedBaseAndBuildsAFreshCandidateAfterTemporaryFailure() {
         var batch = CatalogUpdatePersistenceTests.batch(7, 10, 2);
         when(changes.readSince(7)).thenReturn(batch);
         when(repository.apply(any(), same(batch), any()))
                 .thenThrow(new CatalogSnapshotException(SnapshotFailureKind.TEMPORARY, "FICTIONAL_LOCAL_FAILURE"))
                 .thenReturn(state(10, UUID.randomUUID()));
-        var result = useCase().process(CatalogUpdatePersistenceTests.notice("retried-write", 10));
-        assertThat(result.recorded()).isTrue();
+        var operation = useCase();
+        var notice = CatalogUpdatePersistenceTests.notice("retried-write", 10);
+        assertThat(operation.process(notice).recorded()).isFalse();
+        when(clock.instant()).thenReturn(SnapshotFixtures.TIME.plusSeconds(30));
+        assertThat(operation.process(notice).recorded()).isTrue();
         var ids = org.mockito.ArgumentCaptor.forClass(UUID.class);
         verify(repository, times(2)).apply(ids.capture(), same(batch), any());
-        assertThat(ids.getAllValues().getFirst()).isEqualTo(ids.getAllValues().getLast());
-        verify(changes).readSince(7);
+        assertThat(ids.getAllValues()).doesNotHaveDuplicates();
+        verify(changes, times(2)).readSince(7);
     }
 
     @Test void doesNotAcknowledgeANotificationUntilRedisActuallyCoversItsVersion() {
@@ -156,7 +157,10 @@ class CatalogIncrementalSynchronizationTests {
         var complete = CatalogUpdatePersistenceTests.batch(7, 10, 2);
         when(changes.readSince(7)).thenReturn(partial, complete);
         when(repository.apply(any(), same(complete), any())).thenReturn(state(10, UUID.randomUUID()));
-        assertThat(useCase().process(CatalogUpdatePersistenceTests.notice("ahead", 10)).recorded()).isTrue();
+        var operation = useCase();
+        var notice = CatalogUpdatePersistenceTests.notice("ahead", 10);
+        assertThat(operation.process(notice).recorded()).isFalse();
+        assertThat(operation.process(notice).recorded()).isTrue();
         verify(repository, never()).apply(any(), same(partial), any());
         verify(changes, times(2)).readSince(7);
     }
@@ -174,10 +178,12 @@ class CatalogIncrementalSynchronizationTests {
     @Test void noConfirmedCopyCannotBeUsedAsAnIncrementalBase() {
         when(repository.getState()).thenReturn(new CatalogState(null, null, null, null, null,
                 SynchronizationPhase.NOT_STARTED, null, "NOT_STARTED"));
-        var result = useCase().process(CatalogUpdatePersistenceTests.notice("no-copy", 10));
-        assertThat(result.recorded()).isFalse();
-        assertThat(result.terminal()).isTrue();
-        verifyNoInteractions(changes, recovery);
+        var waiting = new SynchronizationResult(SynchronizationPhase.RECOVERY_WAITING, 1, "RECOVERY_NO_CONFIRMED_COPY");
+        when(recovery.synchronize()).thenReturn(waiting);
+        var result = useCase().check();
+        assertThat(result.phase()).isEqualTo(SynchronizationPhase.RECOVERY_WAITING);
+        verify(recovery).synchronize();
+        verifyNoInteractions(changes);
     }
 
     @Test void failingToPersistTheFailureStateReturnsUnverifiableInsteadOfAnAcknowledgment() {
@@ -210,13 +216,14 @@ class CatalogIncrementalSynchronizationTests {
     }
 
     @Test void recoveryBehindTheNotificationDoesNotCreateAnEarlyReceipt() {
-        when(recovery.resume()).thenReturn(Optional.of(new SynchronizationResult(SynchronizationPhase.SNAPSHOT_APPLIED,
-                1, "SNAPSHOT_APPLIED")));
+        when(changes.readSince(7)).thenThrow(new CatalogDiscontinuityException(CatalogRecoveryReason.CHANGE_MISSING));
+        when(recovery.synchronize()).thenReturn(new SynchronizationResult(SynchronizationPhase.SNAPSHOT_APPLIED,
+                1, "SNAPSHOT_APPLIED"));
         var result = useCase().process(CatalogUpdatePersistenceTests.notice("ahead-of-snapshot", 10));
         assertThat(result.recorded()).isFalse();
         assertThat(result.safeDiagnostic()).isEqualTo("NOTIFICATION_NOT_COVERED");
         verify(repository, never()).recordCovered(any());
-        verifyNoInteractions(changes);
+        verify(changes).readSince(7);
     }
 
     @Test void onlyASuccessfullyCommittedCheckSatisfiesCurrentExecutionVerification() {
@@ -248,16 +255,16 @@ class CatalogIncrementalSynchronizationTests {
         lock.endSynchronization();
     }
 
-    @Test void usesConfiguredAttemptsAndCooldownBeforeAnotherIncrementalCycle() {
+    @Test void usesConfiguredCooldownBeforeAnotherIncrementalCycle() {
         when(changes.readSince(7)).thenThrow(new CatalogSnapshotException(
                 SnapshotFailureKind.TEMPORARY, "FICTIONAL_TEMPORARY"));
-        var operation = new UpdateCatalogUseCaseImpl(changes, repository, recovery, access, clock, new IncrementalRetrySettings(2, Duration.ZERO, Duration.ofMillis(750)), lock);
+        var operation = new UpdateCatalogUseCaseImpl(changes, repository, recovery, access, clock, new RetrySettings(Duration.ZERO, Duration.ofMillis(750)), lock);
         assertThat(operation.check().retryAt()).isEqualTo(SnapshotFixtures.TIME.plusMillis(750));
         operation.check();
-        verify(changes, times(2)).readSince(7);
+        verify(changes).readSince(7);
         when(clock.instant()).thenReturn(SnapshotFixtures.TIME.plusMillis(750));
         operation.check();
-        verify(changes, times(4)).readSince(7);
+        verify(changes, times(2)).readSince(7);
         verify(repository, never()).apply(any(), any(), any());
     }
 
