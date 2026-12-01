@@ -1,7 +1,6 @@
 package com.prog2.catalog.integration.domain.ports.in;
 
-/** Operación pública para cerrar una sesión técnica rechazada, sin exponer su repositorio. */
+/** Descarta un JWT que cátedra rechazó. El próximo pedido inicia otra sesión. */
 public interface InvalidateTechnicalAccessUseCase {
-    /** Descarta token y configuración. Recuperar el acceso requiere reiniciar Catálogo. */
     void invalidate();
 }

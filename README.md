@@ -12,7 +12,7 @@ MySQL 8.4.8, JPA/Hibernate y Flyway. Incluye health y pruebas de integración.
 Incluye autenticación técnica ante cátedra y configuración de integración en memoria.
 Valida JWT RS256 de Turnos y entrega el token técnico mediante un endpoint protegido.
 La emisión de JWT y el registro/login de usuarios corresponden a Turnos.
-Descarga un snapshot en cada arranque y mantiene la copia local mediante Kafka,
+Descarga un snapshot cuando falta una copia confirmada y mantiene la copia local mediante Kafka,
 Redis y comprobaciones periódicas; recupera discontinuidades con otro snapshot.
 Expone profesional/agendas vigentes a Turnos y estado funcional diferenciado para Turnos y KMP.
 
@@ -66,49 +66,19 @@ Compose carga `.env` para interpolar variables. Spring Boot no lo carga automát
 
 ## Parámetros operativos opcionales
 
-Los valores predeterminados están en `src/main/resources/application.yaml`.
-Las variables `CATALOG_*` siguientes permiten sobrescribirlos sin recompilar;
-`.env.example` contiene ejemplos comentados. Omitir una variable conserva su
-valor predeterminado. Una variable vacía o inválida impide completar el arranque,
-con un diagnóstico que identifica la propiedad sin mostrar su valor.
+Los valores predeterminados están en `src/main/resources/application.yaml` y pueden
+sobrescribirse por entorno, sin recompilar:
 
-| Prefijo de variable | Sufijos y valores predeterminados |
-| --- | --- |
-| `CATALOG_INTEGRATION_` | `MAX_ATTEMPTS=3`, `RETRY_DELAY_MS=5000`, `CONNECT_TIMEOUT_MS=5000`, `READ_TIMEOUT_MS=5000`, `REQUEST_TIMEOUT_MS=10000` |
-| `CATALOG_SNAPSHOT_` | `MAX_ATTEMPTS=3`, `RETRY_DELAY_MS=5000`, `CONNECT_TIMEOUT_MS=5000`, `READ_TIMEOUT_MS=10000`, `REQUEST_TIMEOUT_MS=20000` |
-| `CATALOG_INCREMENTAL_` | `MAX_ATTEMPTS=3`, `RETRY_DELAY_MS=5000`, `RETRY_COOLDOWN_MS=30000` |
-| `CATALOG_RECOVERY_` | `MAX_CYCLES=3`, `CYCLE_DELAY_MS=30000`, `BLOCK_DELAY_MS=300000` |
-| `CATALOG_REDIS_` | `CONNECT_TIMEOUT_MS=5000`, `COMMAND_TIMEOUT_MS=5000`, `READ_TIMEOUT_MS=20000` |
-| `CATALOG_KAFKA_` | `TIMEOUT_MS=10000` |
-| `CATALOG_MONITOR_` | `INTERVAL_MS=30000` |
+| Variable | Valor predeterminado | Uso |
+| --- | --- | --- |
+| `CATALOG_HTTP_TIMEOUT` | `10s` | Conexión y espera de respuesta de cátedra. Cada pedido completo tiene un máximo de 20 s. |
+| `CATALOG_SYNC_INTERVAL` | `30s` | Pausa entre comprobaciones. Con más de 60 s el catálogo queda `STALE` entre una y otra. |
 
-Todos aceptan enteros de 1 a 2147483647. El sufijo `MS` indica milisegundos;
-`MAX_ATTEMPTS` incluye el primer intento. Los límites HTTP separan conexión,
-espera de respuesta y solicitud completa. Redis separa conexión, comando y lote
-completo. Kafka comparte el timeout de solicitud, API y commit de offset.
-
-Incrementos usan `RETRY_DELAY_MS` entre intentos y al esperar una notificación
-aún no cubierta; `RETRY_COOLDOWN_MS` habilita la siguiente oportunidad tras un
-fallo. Recuperación usa `MAX_CYCLES` por bloque, `CYCLE_DELAY_MS` entre ciclos
-y `BLOCK_DELAY_MS` tras agotar el bloque. El monitor espera `INTERVAL_MS` después
-de completar cada comprobación. Un intervalo superior a la vigencia de 60 s
-puede dejar el catálogo en `STALE` entre comprobaciones; no cambia esa regla.
-
-Con Compose, descomentar las sobrescrituras necesarias en `.env` y recrear solo
-el backend, usando la misma imagen:
+Con Compose, definirlas en `.env` y recrear solo el backend con la misma imagen:
 
 ```bash
 docker compose up -d --no-deps --force-recreate catalog
 ```
-
-Fuera de Docker, exportar las variables o configurarlas en el IDE. Por ejemplo,
-con el resto de la configuración obligatoria ya definida:
-
-```bash
-CATALOG_SNAPSHOT_REQUEST_TIMEOUT_MS=30000 java -jar target/catalog-0.0.1-SNAPSHOT.jar
-```
-
-No hay recarga dinámica: cada proceso conserva los valores leídos al arrancar.
 
 ## OpenAPI y Swagger UI
 
@@ -171,98 +141,42 @@ Para deshabilitarla, quitar la variable o establecerla en `false` y reiniciar/re
 
 ## Acceso técnico a cátedra
 
-Registrar la cuenta técnica una sola vez mediante Postman, según el anexo de
-integración. El backend no registra cuentas ni necesita cargar en `.env` el JWT
-obtenido manualmente: hace login al arrancar con `rememberMe: true` y conserva
-JWT/configuración solo en memoria.
+Registrar la cuenta técnica una sola vez mediante Postman, según el anexo de integración.
+Catálogo inicia sesión con `rememberMe: true` al arrancar y comprueba que la integración
+corresponda al grupo configurado y esté `PROVISIONED`. Conserva el JWT solo en memoria.
 
-La tarea de arranque trabaja en un hilo dedicado. Por defecto realiza hasta tres intentos
-totales, separados por cinco segundos, con timeouts de conexión y lectura de
-cinco segundos. Reintenta fallos de red, HTTP 500/503 y `PENDING`; durante
-`PENDING` consulta configuración con el mismo JWT. Los errores terminales
-detienen el ciclo. Solo `PROVISIONED` con acceso completo habilita la sesión.
+Si no lo consigue, sigue activo y vuelve a intentarlo cuando necesita el token. Un JWT
+vencido o rechazado con 401 se descarta y el próximo pedido inicia otra sesión. No se
+verifica la firma del JWT técnico: cátedra lo valida en sus APIs. Los logs muestran un
+código, sin credenciales ni respuestas.
 
-Los logs indican `READY` o un diagnóstico sin secretos. Si cátedra falla o se
-agotan los intentos, el proceso sigue activo, sin integración; la recuperación
-requiere reiniciar Catálogo. Si el JWT vence según `exp`, cuando exista, o cátedra
-lo rechaza con 401, se invalida el acceso sin renovar automáticamente. No se
-comprueba la firma al leer `exp`; cátedra valida el token en sus APIs.
-
-El JWT se comparte con Turnos mediante el endpoint protegido descrito abajo.
-La configuración que devuelve cátedra acredita el aprovisionamiento y permite
-completar las variables de Kafka y Redis antes de arrancar. La conectividad de
-esos servicios se comprueba durante la sincronización.
+El JWT se comparte con Turnos mediante el endpoint protegido descrito abajo. Los datos de
+Kafka y Redis de la integración se cargan por entorno antes de arrancar.
 
 ## Carga completa del catálogo
 
-Después del acceso técnico disponible, el mismo hilo solicita
-`GET /api/synchronization/snapshot`, incluso si MySQL ya conserva una copia.
-No hace otro login. Valida campos, tipos, IDs únicos y referencias antes de guardar;
-conserva también las entidades deshabilitadas y rechaza versiones menores.
+Sin copia confirmada, o si no se puede continuar con incrementos, se descarga
+`GET /api/synchronization/snapshot` con el JWT técnico. Las categorías, los profesionales,
+los horarios y la versión se reemplazan en una transacción. Si algo falla, queda la copia
+anterior. Se conservan las entidades deshabilitadas. Una copia vacía confirmada es distinta
+de no tener copia.
 
-La descarga tiene límites de 5 s de conexión, 10 s de lectura, 20 s globales y
-8 MiB de respuesta. Por defecto su ciclo admite tres intentos totales, con pausas de 5 s,
-para fallos temporales de HTTP o persistencia. Si ya obtuvo una copia válida,
-reintenta guardarla sin volver a descargarla. Al agotar el límite se recupera
-automáticamente en el próximo arranque.
-
-Categorías, profesionales, horarios y versión se reemplazan en una transacción.
-Un fallo anterior al commit conserva la copia previa. Si se pierde la confirmación,
-se consulta el identificador de aplicación antes de repetir: un timeout no demuestra
-rollback. `catalog_sync_state` conserva la versión y último resultado; una versión
-nula significa ausencia de copia, distinta de un snapshot vacío aplicado.
-
-Los logs muestran `Catalog snapshot: SNAPSHOT_APPLIED` o un diagnóstico seguro.
-Ese estado confirma consistencia en una versión, no vigencia continua frente a
-cambios centrales posteriores. Durante carga o fallo se conserva la copia anterior;
-las búsquedas y consultas de estado permiten advertir a KMP y
-las de agenda hacen esperar a Turnos cuando la operación requiere vigencia. Sin acceso a MySQL, conservar
-los datos no garantiza poder consultarlos.
-
-Los instantes se almacenan en UTC con precisión de microsegundos de MySQL.
-Los horarios usan `LocalTime` y JDBC directo, sin convertirlos según la zona del equipo.
+Los instantes se almacenan en UTC con precisión de microsegundos. Los horarios usan
+`LocalTime` y JDBC directo, sin convertirlos según la zona del equipo.
 
 ## Incrementos y recuperación
 
-Spring Boot configura Kafka y Redis con las variables de entorno. Con copia
-confirmada y acceso técnico utilizable, el monitor habilita el consumidor
-`@KafkaListener` y comprueba la publicación en Redis. Redis y Kafka son servicios
-de cátedra y quedan fuera del Compose propio.
+Kafka avisa que hay una versión nueva. Los datos se leen de Redis: `metadata` informa las
+versiones, `changes:{version}` los IDs afectados y los hashes su estado vigente. Si la copia
+está en 7 y Redis en 10, se aplican la 8, la 9 y la 10 en orden, cada una en su transacción.
 
-Kafka notifica `CatalogUpdated`; Redis aporta versiones, IDs afectados y entidades.
-Si la copia está en 7 y Redis en 10, se verifican los cambios 8, 9 y 10 y se guarda
-un lote 7 → 10. Las entidades son actuales, por lo que no se publican versiones
-intermedias con datos que ya pertenecen a 10. Se vuelve a leer metadata antes de
-aceptar el lote, bajo el supuesto de publicación central coherente.
+Además se comprueba al arrancar y cada 30 s, lo que recupera los avisos perdidos. El
+[diagrama y la tabla de fallos](docs/ARQUITECTURA.md#sincronización-idempotencia-y-recuperación)
+describen cada caso.
 
-Tras aplicar el lote con commit confirmado, `Catalog update applied` registra las
-versiones anterior/nueva y cantidades afectadas. `CURRENT (CATALOG_CHECKED)` también
-aparece en comprobaciones sin cambios; por sí solo no demuestra un incremento.
-
-Datos, versión, identificador de aplicación y recibo de evento se confirman en
-una transacción. El offset Kafka se confirma después. Una reentrega consulta el
-recibo persistido; un mensaje incompatible deja un rechazo por topic/partición/
-offset antes de avanzar, sin presentarlo como una actualización aplicada.
-
-Además se comprueba Redis inmediatamente y cada 30 s desde el fin de la ejecución
-anterior. Esto permite detectar notificaciones perdidas. Un coordinador de lectura/escritura
-impide superponer snapshot, incrementos y recuperación y admite consultas concurrentes;
-la red y las pausas no
-mantienen una transacción MySQL abierta.
-
-Por defecto, los incrementos admiten tres intentos con pausas de 5 s y una nueva oportunidad
-no antes de 30 s al agotarlos. Una discontinuidad activa CU-03 y reutiliza el ciclo
-de snapshot: hasta tres ciclos por bloque, separados 30 s; después espera 5 min
-y habilita otro bloque. Mensajes adicionales no eliminan esas esperas. El fallo
-permanente o el acceso técnico inutilizable detienen la repetición hasta reiniciar.
-Un corte temporal de Redis no provoca reconstrucciones continuas.
-
-`V3__catalog_updates.sql` añade recibos/rechazos y las columnas `observed_version`
-y `last_checked_at`. `CURRENT` significa versión comprobada en ese instante,
-no una promesa de vigencia permanente. `FAILED`, `UNVERIFIABLE` y
-`RECOVERY_WAITING` conservan la copia anterior; las consultas aplican la
-política de aviso a KMP y espera de Turnos. Health sigue midiendo proceso/MySQL,
-sin certificar Redis, Kafka ni vigencia del catálogo.
+Los logs muestran `Catalog version N applied` por cada incremento, `Catalog snapshot N applied`
+por cada reconstrucción y `Catalog checked: CURRENT, version N` en cada comprobación.
+Health mide el proceso y MySQL, sin certificar Redis, Kafka ni vigencia.
 
 ## Seguridad JWT y entrega a Turnos
 
@@ -329,7 +243,7 @@ sujeto `backend-turnos` y autoridad `ROLE_CATALOG_INTEGRATION`.
 | 200 | `application/json`: `{"idToken":"<jwt-de-catedra>"}`. Solo para Turnos autorizado. |
 | 401 | `application/problem+json`, código `AUTHENTICATION_REQUIRED`, `WWW-Authenticate: Bearer`. |
 | 403 | `application/problem+json`, código `ACCESS_DENIED`. |
-| 503 | `application/problem+json`, código `TECHNICAL_INTEGRATION_UNAVAILABLE`. No inicia login ni renovación. |
+| 503 | `application/problem+json`, código `TECHNICAL_INTEGRATION_UNAVAILABLE`. No se pudo obtener el JWT técnico. |
 
 Los problemas incluyen `type: about:blank`, `title`, `status` y `code`, sin mensajes
 internos. Estas respuestas incluyen `Cache-Control: no-store` y `Pragma: no-cache`.
@@ -385,23 +299,18 @@ agendas deshabilitados con sus flags; profesional sin agendas devuelve `[]`.
 Orden: lunes a domingo, hora inicial e ID. Turnos decide si el profesional/horario
 es aplicable y combina estas reglas con ocupaciones para construir slots.
 
-`state` puede ser `NO_COPY`, `CURRENT`, `SYNCHRONIZING`, `RECOVERING`, `STALE`,
-`FAILED` o `UNVERIFIABLE`. `copyAvailable` indica una versión aplicada confirmada,
-incluso si el catálogo está vacío; no significa vigencia. La copia anterior con
-estado distinto de `CURRENT` permite informar posible desactualización a KMP.
-El resumen no incluye versiones, fechas, diagnósticos ni credenciales.
+`state` puede ser:
 
-`CURRENT` exige copia, versiones aplicada/observada iguales, comprobación de esta
-ejecución de hasta **60 segundos inclusive**, acceso técnico utilizable y ausencia
-de sincronización/recuperación o fallo invalidante. No se confía en la comprobación
-persistida de un proceso anterior; el snapshot solo no basta para habilitar Turnos.
-La evaluación describe el instante de la consulta, no garantiza cambios futuros
-ni autoriza una reserva por sí sola. El intervalo acepta posibles cambios centrales
-todavía no detectados por la comprobación periódica.
+| Valor | Significado |
+| --- | --- |
+| `NO_COPY` | Todavía no hay una copia confirmada. |
+| `CURRENT` | La versión local es la publicada, según una comprobación correcta de hasta 60 segundos. |
+| `STALE` | Hay copia, sin vigencia comprobada. |
+| `FAILED` | Hay copia y falló el último intento de sincronizar. |
 
-Varias consultas pueden leer juntas. CU-05 no espera a una sincronización exclusiva:
-devuelve 503. CU-06 lee metadata confirmada durante esa escritura e informa
-`SYNCHRONIZING`; un fallo al leer metadata devuelve 503, no un estado inventado.
+`copyAvailable` indica una copia confirmada, incluso vacía. Turnos solo recibe agendas con
+`CURRENT`. Android puede buscar en una copia anterior y muestra un aviso. La evaluación
+describe el instante de la consulta y no garantiza cambios futuros.
 
 Errores en `application/problem+json`, con `type`, `title`, `status`, `code` e
 `instance` de ruta sin query, sin copiar mensajes internos:
@@ -461,8 +370,8 @@ Ejemplo ficticio de búsqueda con una coincidencia:
 
 Categorías devuelve los mismos campos `id`, `name`, `enabled` dentro de `content`,
 sin paginación. Ambas consultas incluyen el resumen de estado de CU-06. Con copia
-anterior legible devuelven 200 y estado no vigente, también durante sincronización,
-recuperación, fallo o reinicio sin nueva comprobación. KMP debe mostrar la posible
+anterior legible devuelven 200 y estado no vigente, también si falló la sincronización
+o la última comprobación quedó vieja. KMP debe mostrar la posible
 desactualización. Este resultado no sustituye la consulta vigente que Turnos requiere.
 
 Una copia vacía confirmada o una búsqueda sin coincidencias devuelve `content=[]`;
@@ -557,14 +466,11 @@ Esto no afecta los volúmenes de Compose.
 Se comprueba migración Flyway, datos persistidos, health sin detalles y rechazo
 de arranque con configuración inválida
 o base inaccesible. La integración utiliza un servidor HTTP ficticio: comprueba
-login, estados de aprovisionamiento, errores, límites de reintento, interrupción
-y vencimiento del JWT, sin conectarse a cátedra real.
-La carga completa añade pruebas de contrato, rollback, lectura concurrente en
-`REPEATABLE_READ`, pérdida de conexión, confirmación incierta y reinicios reales
-de contextos sobre la misma base. No se simula una transacción con Mockito.
-Los incrementos comprueban continuidad Redis, rollback del lote, recibos durables,
-offsets posteriores al commit, reentrega tras reiniciar el consumidor, comprobación
-sin Kafka y límites de recuperación con reloj controlado.
+login, aprovisionamiento, errores y vencimiento del JWT, sin conectarse a cátedra real.
+La carga completa comprueba reemplazo, copia vacía, snapshot rechazado o inválido y que
+nada quede aplicado a medias. No se simula una transacción con Mockito.
+Los incrementos comprueban orden, discontinuidad, datos inválidos, avisos repetidos o
+perdidos, reentrega de un aviso que no se pudo procesar y caída y recuperación de Redis.
 Los resultados quedan en `target/surefire-reports/`.
 Las pruebas de seguridad generan pares RSA efímeros y tokens ficticios; ejecutan
 el decoder y los filtros reales, verificando firma, claims, tiempos, separación
@@ -612,7 +518,7 @@ pero se omite el análisis porque GitHub no entrega secretos a esos workflows.
   scanner sí hacen fallar el job; no se ocultan con `continue-on-error`.
 
 Un check rojo solo impide el merge si las reglas del repositorio lo exigen.
-Este workflow no modifica esas reglas ni la aprobación del profesor. Tampoco
+Este workflow no modifica esas reglas ni la revisión docente. Tampoco
 despliega el backend ni verifica el volumen persistente de Compose.
 
 Documentación y evidencia de CI: [SPEC](docs/features/ci-calidad/SPEC.md),
@@ -637,14 +543,9 @@ permanecen separados. El slice `integration` separa modelos/puertos, casos de us
 y adaptadores HTTP/memoria. Su sesión inmutable se reemplaza atómicamente;
 no agrega tablas ni migraciones.
 
-`infrastructure/config` fuera de los slices contiene `IntegrationProperties` y
-`CatalogConfiguration`: parámetros locales de cátedra, validación temprana y reloj
-UTC compartido. El cliente técnico se conecta en la configuración propia de
-`integration`; la sesión dinámica permanece dentro de ese slice.
-`infrastructure/startup/CatalogStartupRunner` coordina los puertos públicos de
-integración y sincronización. `synchronization` reúne el catálogo, su validación,
-el cliente de snapshot y la persistencia transaccional, sin acceder al repositorio
-de sesión de `integration`.
+`infrastructure/config` fuera de los slices contiene la configuración de cátedra, el
+cliente HTTP y el manejo de errores de Kafka. Las clases propias usan `@Component`.
+`synchronization` consume el acceso técnico por los puertos de `integration`.
 
 Documentación: [SPEC](docs/features/setup-backend/SPEC.md),
 [PLAN](docs/features/setup-backend/PLAN.md) y [TASKS](docs/features/setup-backend/TASKS.md).

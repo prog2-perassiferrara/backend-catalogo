@@ -1,12 +1,11 @@
 package com.prog2.catalog.integration.domain.ports.in;
 
-/** Puerto de entrada para consultar el JWT técnico de una sesión utilizable. */
+/** Entrega el JWT técnico. Es un secreto entre backends y nunca llega a Android. */
 public interface GetTechnicalTokenUseCase {
     /**
-     * Consulta el acceso existente; falla si no está disponible, sin iniciar login ni renovación.
-     * El token es un secreto para integración entre backends y nunca se entrega a KMP.
-     *
-     * @return JWT técnico de la sesión utilizable
+     * @return token de la sesión vigente, o de una nueva si todavía no hay
+     * @throws com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException si cátedra
+     *     no permite obtenerlo
      */
     String getToken();
 }

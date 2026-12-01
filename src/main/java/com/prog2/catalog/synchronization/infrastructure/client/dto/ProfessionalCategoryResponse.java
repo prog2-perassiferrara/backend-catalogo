@@ -1,5 +1,8 @@
 package com.prog2.catalog.synchronization.infrastructure.client.dto;
 
-/** Representación JSON de categoría, independiente del dominio y de JPA. */
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.time.Instant;
+
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record ProfessionalCategoryResponse(Long id, String name, String description, Boolean enabled,
-        String createdAt, String updatedAt) { }
+        Instant createdAt, Instant updatedAt) {}

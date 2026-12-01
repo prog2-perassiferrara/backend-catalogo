@@ -1,15 +1,9 @@
 package com.prog2.catalog.synchronization.domain.ports.out;
 
-import com.prog2.catalog.synchronization.domain.model.CatalogSnapshot;
+import com.prog2.catalog.synchronization.domain.model.CatalogData;
 
-/** Puerto de descarga, independiente del transporte HTTP. */
+/** Descarga de la copia completa por REST. */
 public interface CatalogSnapshotGateway {
-    /**
-     * Obtiene una copia completa con el acceso técnico existente, sin autenticar ni reintentar.
-     *
-     * @param token JWT técnico secreto, nunca debe registrarse
-     * @return copia interpretada y validada
-     * @throws com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException ante un fallo clasificado
-     */
-    CatalogSnapshot fetch(String token);
+    /** @throws com.prog2.catalog.synchronization.domain.exception.SynchronizationException si no se obtiene una copia válida */
+    CatalogData fetch(String token);
 }

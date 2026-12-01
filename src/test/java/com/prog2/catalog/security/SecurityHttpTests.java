@@ -43,10 +43,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.prog2.catalog.infrastructure.security.config.SecurityConfiguration;
 import com.prog2.catalog.integration.application.usecases.GetTechnicalTokenUseCaseImpl;
-import com.prog2.catalog.integration.domain.enums.IntegrationState;
-import com.prog2.catalog.integration.domain.enums.ProvisioningStatus;
-import com.prog2.catalog.integration.domain.model.IntegrationConfiguration;
-import com.prog2.catalog.integration.domain.model.IntegrationSession;
+import com.prog2.catalog.integration.domain.model.TechnicalAccess;
+import com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException;
+import com.prog2.catalog.integration.domain.ports.out.CentralIntegrationGateway;
 import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
 import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemoryIntegrationSessionAdapter;
 import com.prog2.catalog.integration.infrastructure.web.controller.IntegrationTokenController;
@@ -96,7 +95,7 @@ class SecurityHttpTests {
 
     @BeforeEach
     void resetSession() {
-        sessions.replace(ready(JwtTestTokens.NOW.plusSeconds(1000)));
+        sessions.save(ready(JwtTestTokens.NOW.plusSeconds(1000)));
         clearInvocations(technicalTokens);
     }
 
@@ -202,7 +201,7 @@ class SecurityHttpTests {
             default -> throw new IllegalArgumentException(scenario);
         }
         problem(request(JwtTestTokens.signed(claims)), 403, "ACCESS_DENIED");
-        sessions.replace(IntegrationSession.failed());
+        sessions.clear();
         problem(request(JwtTestTokens.signed(claims)), 403, "ACCESS_DENIED");
         verifyNoInteractions(technicalTokens);
     }
@@ -229,7 +228,7 @@ class SecurityHttpTests {
 
     @Test
     void rejectsCentralJwtAndAnonymousRegardlessOfIntegrationState() throws Exception {
-        sessions.replace(IntegrationSession.failed());
+        sessions.clear();
         problem(mvc.perform(get(DELIVERY)), 401, "AUTHENTICATION_REQUIRED");
         problem(request(JwtTestTokens.signed(JwtTestTokens.claims("service"),
                 JwtTestTokens.rsaKeyPair(2048), JWSAlgorithm.RS256)), 401, "AUTHENTICATION_REQUIRED");
@@ -257,31 +256,21 @@ class SecurityHttpTests {
         verifyNoInteractions(technicalTokens);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"initial", "failed", "pending", "missing-token", "expired"})
-    void returnsUnavailableWithoutRenewalForUnusableCentralSession(String scenario, CapturedOutput output) throws Exception {
-        IntegrationSession session = switch (scenario) {
-            case "initial" -> IntegrationSession.initial();
-            case "failed" -> IntegrationSession.failed();
-            case "pending" -> new IntegrationSession(CENTRAL_TOKEN, null, IntegrationState.INITIALIZING, null);
-            case "missing-token" -> new IntegrationSession(null, null, IntegrationState.READY, configuration());
-            case "expired" -> ready(JwtTestTokens.NOW);
-            default -> throw new IllegalArgumentException(scenario);
-        };
-        sessions.replace(session);
+    @Test
+    void returnsUnavailableWithoutAUsableCentralSession(CapturedOutput output) throws Exception {
+        sessions.clear();
         problem(request(JwtTestTokens.signed(JwtTestTokens.claims("service"))),
                 503, "TECHNICAL_INTEGRATION_UNAVAILABLE");
-        assertThat(output).doesNotContain(CENTRAL_TOKEN, "fictional-redis-password");
-        if ("expired".equals(scenario)) {
-            assertThat(sessions.get().state()).isEqualTo(IntegrationState.FAILED);
-        }
+        sessions.save(ready(JwtTestTokens.NOW));
+        problem(request(JwtTestTokens.signed(JwtTestTokens.claims("service"))),
+                503, "TECHNICAL_INTEGRATION_UNAVAILABLE");
+        assertThat(output).doesNotContain(CENTRAL_TOKEN);
     }
 
     @Test
-    void acceptsCentralTokenWithoutKnownExpiryAndDoesNotPreserveItAcrossInstances() throws Exception {
-        sessions.replace(ready(null));
+    void acceptsACentralTokenWithoutKnownExpiry() throws Exception {
+        sessions.save(ready(null));
         request(JwtTestTokens.signed(JwtTestTokens.claims("service"))).andExpect(status().isOk());
-        assertThat(new InMemoryIntegrationSessionAdapter().get()).isEqualTo(IntegrationSession.initial());
     }
 
     @Test
@@ -329,14 +318,8 @@ class SecurityHttpTests {
                 .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"));
     }
 
-    private static IntegrationSession ready(java.time.Instant expires) {
-        return new IntegrationSession(CENTRAL_TOKEN, expires, IntegrationState.READY, configuration());
-    }
-
-    private static IntegrationConfiguration configuration() {
-        return new IntegrationConfiguration("test-group", ProvisioningStatus.PROVISIONED,
-                "redis.test", 6379, "test-user", "fictional-redis-password", "test:namespace",
-                "kafka.test:9092", "test-consumer", "test-topic");
+    private static TechnicalAccess ready(java.time.Instant expires) {
+        return new TechnicalAccess(CENTRAL_TOKEN, expires);
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -344,6 +327,11 @@ class SecurityHttpTests {
         @Bean
         Clock clock() {
             return Clock.fixed(JwtTestTokens.NOW, ZoneOffset.UTC);
+        }
+
+        @Bean
+        CentralIntegrationGateway central() {
+            return () -> { throw new IntegrationUnavailableException("FICTIONAL"); };
         }
     }
 

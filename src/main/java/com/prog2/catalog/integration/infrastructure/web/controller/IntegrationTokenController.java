@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.prog2.catalog.integration.application.exception.IntegrationUnavailableException;
+import com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException;
 import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
 import com.prog2.catalog.integration.infrastructure.web.dto.TechnicalTokenResponse;
 
@@ -39,12 +39,12 @@ public class IntegrationTokenController {
 
 
     /**
-     * Entrega solo el token existente; no autentica ni renueva la cuenta técnica.
+     * Entrega el token de la sesión técnica. Si no hay una, el caso de uso la inicia.
      *
      * @return 200 con el JWT central y prohibición de caché
      * @throws IntegrationUnavailableException si la sesión no es utilizable, traducida a 503
      */
-    @Operation(summary = "Obtener token técnico existente", description = "JWT de servicio Turnos con ROLE_CATALOG_INTEGRATION. Entrega la sesión técnica existente; no autentica ni renueva credenciales de cátedra.", tags = {"Integración interna"})
+    @Operation(summary = "Obtener token técnico", description = "JWT de servicio Turnos con ROLE_CATALOG_INTEGRATION. Entrega el JWT de la sesión técnica de cátedra.", tags = {"Integración interna"})
     @ApiResponse(responseCode = "200", description = "Consulta exitosa.", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "401", ref = UNAUTHORIZED_RESPONSE)
     @ApiResponse(responseCode = "403", ref = FORBIDDEN_RESPONSE)

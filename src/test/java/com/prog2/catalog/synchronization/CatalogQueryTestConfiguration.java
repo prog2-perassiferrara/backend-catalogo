@@ -10,16 +10,13 @@ import com.prog2.catalog.infrastructure.security.config.SecurityConfiguration;
 import com.prog2.catalog.integration.application.usecases.*;
 import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemoryIntegrationSessionAdapter;
 import com.prog2.catalog.integration.infrastructure.web.controller.IntegrationTokenController;
-import com.prog2.catalog.synchronization.application.service.*;
 import com.prog2.catalog.synchronization.application.usecases.*;
-import com.prog2.catalog.synchronization.domain.ports.in.*;
-import com.prog2.catalog.synchronization.domain.ports.out.*;
-import com.prog2.catalog.synchronization.infrastructure.integration.adapter.IntegrationTechnicalAccessAdapter;
+import com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException;
+import com.prog2.catalog.integration.domain.ports.out.CentralIntegrationGateway;
 import com.prog2.catalog.synchronization.infrastructure.persistence.adapter.*;
 import com.prog2.catalog.synchronization.infrastructure.persistence.entity.CatalogSyncStateEntity;
 import com.prog2.catalog.synchronization.infrastructure.persistence.mapper.CatalogSnapshotPersistenceMapper;
 import com.prog2.catalog.synchronization.infrastructure.persistence.repository.JpaCatalogSyncStateRepository;
-import com.prog2.catalog.synchronization.infrastructure.persistence.service.*;
 import com.prog2.catalog.synchronization.infrastructure.web.controller.CatalogQueryController;
 import com.prog2.catalog.synchronization.infrastructure.web.controller.CatalogSearchController;
 import com.prog2.catalog.synchronization.infrastructure.web.exception.CatalogQueryExceptionHandler;
@@ -33,34 +30,18 @@ import com.prog2.catalog.security.JwtTestTokens;
 @EnableAutoConfiguration
 @EntityScan(basePackageClasses = CatalogSyncStateEntity.class)
 @EnableJpaRepositories(basePackageClasses = JpaCatalogSyncStateRepository.class)
-@Import({TransactionalCatalogSnapshotWriter.class, JpaCatalogSnapshotAdapter.class,
-        TransactionalCatalogUpdateWriter.class, JpaCatalogUpdateAdapter.class,
-        TransactionalCatalogQueryReader.class, JpaCatalogQueryAdapter.class, CatalogSnapshotPersistenceMapper.class,
-        InMemoryIntegrationSessionAdapter.class, GetTechnicalTokenUseCaseImpl.class,
-        InvalidateTechnicalAccessUseCaseImpl.class,
-        IntegrationTechnicalAccessAdapter.class, IntegrationTokenController.class,
+@Import({JpaCatalogSynchronizationAdapter.class, JpaCatalogQueryAdapter.class,
+        CatalogSnapshotPersistenceMapper.class, InMemoryIntegrationSessionAdapter.class,
+        GetTechnicalTokenUseCaseImpl.class, IntegrationTokenController.class,
+        SearchProfessionalsUseCaseImpl.class, GetProfessionalCategoriesUseCaseImpl.class,
+        GetProfessionalAgendaUseCaseImpl.class, GetCatalogStatusUseCaseImpl.class,
         SecurityConfiguration.class, CatalogQueryController.class, CatalogQueryDtoMapper.class,
         CatalogSearchController.class, CatalogSearchDtoMapper.class,
         CatalogQueryExceptionHandler.class, CatalogQueryTestData.class})
 public class CatalogQueryTestConfiguration {
     @Bean QueryClock clock() { return new QueryClock(); }
-    @Bean CatalogSynchronizationGuard guard() { return new CatalogSynchronizationGuard(); }
-    @Bean CatalogStatusPolicy policy(Clock clock) { return new CatalogStatusPolicy(clock); }
-    @Bean SearchProfessionalsUseCase search(CatalogQueryRepository repository, TechnicalAccessGateway access,
-            CatalogSynchronizationGuard guard, CatalogStatusPolicy policy) {
-        return new SearchProfessionalsUseCaseImpl(repository, access, guard, policy);
-    }
-    @Bean GetProfessionalCategoriesUseCase categories(CatalogQueryRepository repository, TechnicalAccessGateway access,
-            CatalogSynchronizationGuard guard, CatalogStatusPolicy policy) {
-        return new GetProfessionalCategoriesUseCaseImpl(repository, access, guard, policy);
-    }
-    @Bean GetProfessionalAgendaUseCase agendas(CatalogQueryRepository repository, TechnicalAccessGateway access,
-            CatalogSynchronizationGuard guard, CatalogStatusPolicy policy) {
-        return new GetProfessionalAgendaUseCaseImpl(repository, access, guard, policy);
-    }
-    @Bean GetCatalogStatusUseCase status(CatalogQueryRepository repository, TechnicalAccessGateway access,
-            CatalogSynchronizationGuard guard, CatalogStatusPolicy policy) {
-        return new GetCatalogStatusUseCaseImpl(repository, access, guard, policy);
+    @Bean CentralIntegrationGateway central() {
+        return () -> { throw new IntegrationUnavailableException("FICTIONAL"); };
     }
 
     /**
