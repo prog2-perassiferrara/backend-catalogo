@@ -76,6 +76,6 @@ public class JpaCatalogSynchronizationAdapter implements CatalogSynchronizationR
     }
 
     private CatalogSyncStateEntity state() {
-        return states.findById(CatalogSyncStateEntity.ID).orElseThrow();
+        return states.findById(CatalogSyncStateEntity.SINGLE_ROW).orElseThrow();
     }
 }

@@ -9,7 +9,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemoryIntegrationSessionAdapter;
 import com.prog2.catalog.security.JwtTestTokens;
 import com.prog2.catalog.synchronization.domain.model.*;
-import com.prog2.catalog.synchronization.domain.ports.out.*;
 
 /** Datos ficticios compartidos: prepara y observa SQL/sesión reales sin sustituir los casos de consulta. */
 class CatalogQueryTestData {

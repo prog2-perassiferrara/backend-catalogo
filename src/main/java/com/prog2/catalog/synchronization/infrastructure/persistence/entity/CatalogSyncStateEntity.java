@@ -17,7 +17,8 @@ import lombok.Setter;
 @Table(name = "catalog_sync_state")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class CatalogSyncStateEntity {
-    public static final long ID = 1;
+    /** La tabla tiene una sola fila. */
+    public static final long SINGLE_ROW = 1;
 
     @Id
     @Setter(AccessLevel.NONE)

@@ -54,7 +54,8 @@ class TechnicalAccessTests {
     }
 
     private void fails(String reason) {
-        assertThatThrownBy(() -> tokens(NOW).getToken()).isInstanceOf(IntegrationUnavailableException.class)
+        var tokens = tokens(NOW);
+        assertThatThrownBy(tokens::getToken).isInstanceOf(IntegrationUnavailableException.class)
                 .hasMessage(reason).hasNoCause();
         assertThat(sessions.find()).isEmpty();
     }
@@ -115,7 +116,8 @@ class TechnicalAccessTests {
     @ValueSource(strings = {"not-json", "", "{}"})
     void unreadableResponsesAreRejected(String body) {
         central.respond(200, body);
-        assertThatThrownBy(() -> tokens(NOW).getToken()).isInstanceOf(IntegrationUnavailableException.class);
+        var tokens = tokens(NOW);
+        assertThatThrownBy(tokens::getToken).isInstanceOf(IntegrationUnavailableException.class);
     }
 
     @Test

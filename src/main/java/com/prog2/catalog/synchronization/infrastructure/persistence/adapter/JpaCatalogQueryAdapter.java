@@ -30,7 +30,7 @@ public class JpaCatalogQueryAdapter implements CatalogQueryRepository {
     @Override
     @Transactional(readOnly = true)
     public CatalogSearchView search(ProfessionalSearchCriteria criteria) {
-        var state = readState();
+        var state = state();
         if (!state.hasCopy()) return new CatalogSearchView(state, List.of(), 0);
         var page = professionals.findAll(ProfessionalSpecifications.matching(criteria),
                 PageRequest.of(criteria.page(), criteria.size(), Sort.by("lastName", "firstName", "id")));
@@ -46,7 +46,7 @@ public class JpaCatalogQueryAdapter implements CatalogQueryRepository {
     @Transactional(readOnly = true)
     public CatalogCategoriesView readCategories() {
         var content = categories.findAll(Sort.by("name", "id")).stream().map(mapper::toDomain).toList();
-        return new CatalogCategoriesView(readState(), content);
+        return new CatalogCategoriesView(state(), content);
     }
 
     @Override
@@ -57,12 +57,16 @@ public class JpaCatalogQueryAdapter implements CatalogQueryRepository {
                 .sorted(Comparator.comparing(WeeklySchedule::dayOfWeek)
                         .thenComparing(WeeklySchedule::startTime).thenComparingLong(WeeklySchedule::id))
                 .toList();
-        return new CatalogReadView(readState(), professional, weekly);
+        return new CatalogReadView(state(), professional, weekly);
     }
 
     @Override
     @Transactional(readOnly = true)
     public CatalogState readState() {
-        return mapper.toDomain(states.findById(CatalogSyncStateEntity.ID).orElseThrow());
+        return state();
+    }
+
+    private CatalogState state() {
+        return mapper.toDomain(states.findById(CatalogSyncStateEntity.SINGLE_ROW).orElseThrow());
     }
 }
