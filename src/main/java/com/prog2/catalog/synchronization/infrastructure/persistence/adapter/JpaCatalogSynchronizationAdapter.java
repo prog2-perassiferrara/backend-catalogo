@@ -1,248 +1,81 @@
 package com.prog2.catalog.synchronization.infrastructure.persistence.adapter;
 
-import com.prog2.catalog.synchronization.domain.enums.*;
-import com.prog2.catalog.synchronization.domain.enums.SynchronizationPhase;
-import com.prog2.catalog.synchronization.domain.exception.*;
-import com.prog2.catalog.synchronization.domain.model.*;
-import com.prog2.catalog.synchronization.domain.ports.out.CatalogSnapshotRepository;
-import com.prog2.catalog.synchronization.domain.ports.out.CatalogUpdateRepository;
-import com.prog2.catalog.synchronization.infrastructure.persistence.entity.*;
+import com.prog2.catalog.synchronization.domain.exception.CatalogDiscontinuityException;
+import com.prog2.catalog.synchronization.domain.model.CatalogData;
+import com.prog2.catalog.synchronization.domain.model.CatalogState;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogSynchronizationRepository;
+import com.prog2.catalog.synchronization.infrastructure.persistence.entity.CatalogSyncStateEntity;
 import com.prog2.catalog.synchronization.infrastructure.persistence.mapper.CatalogSnapshotPersistenceMapper;
-import com.prog2.catalog.synchronization.infrastructure.persistence.mapper.CatalogStorageFailureMapper;
-import com.prog2.catalog.synchronization.infrastructure.persistence.repository.*;
-import jakarta.persistence.EntityManager;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.prog2.catalog.synchronization.infrastructure.persistence.repository.JpaCatalogSyncStateRepository;
+import com.prog2.catalog.synchronization.infrastructure.persistence.repository.JpaProfessionalCategoryRepository;
+import com.prog2.catalog.synchronization.infrastructure.persistence.repository.JpaProfessionalRepository;
+import com.prog2.catalog.synchronization.infrastructure.persistence.repository.JpaWeeklyScheduleRepository;
 import java.time.Clock;
-import java.time.Instant;
-import java.util.List;
-import java.util.Objects;
-import java.util.UUID;
-import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
-/** Aplica datos y metadata de catálogo. El resultado solo sale después del commit. */
+/** Guarda los datos y su versión en una sola transacción: quedan los dos o ninguno. */
 @Component
 @RequiredArgsConstructor
-public final class JpaCatalogSynchronizationAdapter implements CatalogUpdateRepository, CatalogSnapshotRepository {
+public class JpaCatalogSynchronizationAdapter implements CatalogSynchronizationRepository {
     private final JpaProfessionalCategoryRepository categories;
     private final JpaProfessionalRepository professionals;
     private final JpaWeeklyScheduleRepository schedules;
     private final JpaCatalogSyncStateRepository states;
-    private final JpaCatalogProcessedEventRepository events;
-    private final JpaCatalogRejectedRecordRepository rejections;
     private final CatalogSnapshotPersistenceMapper mapper;
     private final Clock clock;
-    private final EntityManager entityManager;
-    private final CatalogTransactions transactions;
 
     @Override
-    public void beginAttempt(UUID runId, Instant now) {
-        writeVoid(() -> locked().begin(runId, now));
-    }
-
-    @Override
-    public CatalogState finishAttempt(UUID runId, SynchronizationPhase phase, String diagnostic) {
-        return write(() -> {
-            CatalogSyncStateEntity state = locked();
-            // Si el commit terminó mientras esperábamos este bloqueo, conservar su éxito confirmado.
-            if (!runId.toString().equals(state.getAppliedRunId())
-                    && runId.toString().equals(state.getLastRunId())) {
-                state.finish(runId, phase, diagnostic);
-            }
-            return mapper.toDomain(state);
-        });
-    }
-
-    /**
-     * Sustituye tres colecciones y metadata en una transacción nueva. Nunca usar TRUNCATE:
-     * su commit implícito rompería la posibilidad de rollback.
-     *
-     * @param runId identificador que hace idempotente esta aplicación
-     * @param snapshot copia completa validada
-     * @return metadata confirmada por la transacción
-     * @throws CatalogSnapshotException si la versión retrocede
-     */
-    @Override
-    public CatalogState replace(UUID runId, CatalogSnapshot snapshot) {
-        return write(() -> {
-            snapshot.validate();
-            CatalogSyncStateEntity state = locked();
-            if (runId.toString().equals(state.getAppliedRunId())) {
-                return mapper.toDomain(state);
-            }
-            if (state.getAppliedVersion() != null && snapshot.snapshotVersion() < state.getAppliedVersion()) {
-                throw new CatalogSnapshotException(SnapshotFailureKind.TERMINAL, "SNAPSHOT_VERSION_REGRESSION");
-            }
-            schedules.deleteAllInBatch();
-            professionals.deleteAllInBatch();
-            categories.deleteAllInBatch();
-            // Los borrados masivos no actualizan el contexto JPA; no reutilizar entidades previas.
-            entityManager.clear();
-            writeRows(snapshot.professionalCategories(), snapshot.professionals(), snapshot.weeklySchedules(), false);
-            state.applied(runId, snapshot.snapshotVersion(), snapshot.generatedAt(), clock.instant());
-            return mapper.toDomain(states.saveAndFlush(state));
-        });
+    @Transactional(readOnly = true)
+    public CatalogState findState() {
+        return mapper.toDomain(state());
     }
 
     @Override
-    public CatalogState getState() {
-        return read(() -> mapper.toDomain(states.findById(1L).orElseThrow()));
+    @Transactional
+    public void replace(CatalogData snapshot) {
+        schedules.deleteAllInBatch();
+        professionals.deleteAllInBatch();
+        categories.deleteAllInBatch();
+        save(snapshot);
     }
 
     @Override
-    public boolean isProcessed(String eventId) {
-        return read(() -> hasProcessedEvent(eventId));
+    @Transactional
+    public void apply(CatalogData changes) {
+        save(changes);
     }
 
-    @Override
-    public boolean isRejected(RejectedCatalogRecord rejection) {
-        return read(() -> hasRejectedRecord(rejection));
-    }
-
-    @Override
-    public CatalogState apply(UUID runId, CatalogChangesBatch batch, CatalogNotification notification) {
-        return write(() -> {
-            CatalogSyncStateEntity state = locked();
-            if (runId.toString().equals(state.getAppliedRunId())) {
-                return mapper.toDomain(state);
-            }
-            if (notification != null && hasProcessedEvent(notification.eventId())) {
-                return mapper.toDomain(state);
-            }
-            requireBase(state, batch.baseVersion());
-            batch.validate();
-            writeRows(batch.categories(), batch.professionals(), batch.schedules(), true);
-            state.updated(runId, batch.publication().currentVersion(), clock.instant());
-            if (notification != null) {
-                receipt(state, notification);
-            }
-            states.saveAndFlush(state);
-            return mapper.toDomain(state);
-        });
-    }
-
-    @Override
-    public void recordCovered(CatalogNotification notification) {
-        writeVoid(() -> receipt(locked(), notification));
-    }
-
-    @Override
-    public void recordRejection(RejectedCatalogRecord rejection) {
-        writeVoid(() -> {
-            if (!hasRejectedRecord(rejection)) {
-                rejections.saveAndFlush(
-                        new CatalogRejectedRecordEntity(key(rejection), rejection.safeCode(), clock.instant()));
-            }
-        });
-    }
-
-    @Override
-    public CatalogState checked(CatalogPublication publication) {
-        return write(() -> {
-            CatalogSyncStateEntity state = locked();
-            requireBase(state, publication.currentVersion());
-            state.checked(publication.currentVersion(), clock.instant());
-            return mapper.toDomain(states.saveAndFlush(state));
-        });
-    }
-
-    @Override
-    public CatalogState report(SynchronizationPhase phase, String safeCode) {
-        return write(() -> {
-            CatalogSyncStateEntity state = locked();
-            state.report(phase, safeCode, clock.instant());
-            return mapper.toDomain(states.saveAndFlush(state));
-        });
-    }
-
-    private void writeRows(List<ProfessionalCategory> newCategories, List<Professional> newProfessionals,
-            List<WeeklySchedule> newSchedules, boolean incremental) {
-        categories.saveAllAndFlush(newCategories.stream().map(mapper::toEntity).toList());
-        // Un snapshot valida todas sus referencias. Un lote incremental también apunta a filas existentes.
-        if (incremental && newProfessionals.stream().anyMatch(value -> !categories.existsById(value.categoryId()))) {
-            throw missingReference();
-        }
-        professionals.saveAllAndFlush(newProfessionals.stream().map(mapper::toEntity).toList());
-        if (incremental && newSchedules.stream().anyMatch(value -> !professionals.existsById(value.professionalId()))) {
-            throw missingReference();
-        }
-        schedules.saveAllAndFlush(newSchedules.stream().map(mapper::toEntity).toList());
-    }
-
-    private boolean hasProcessedEvent(String eventId) {
-        return events.findById(digest(eventId)).map(receipt -> {
-            if (!receipt.getEventId().equals(eventId)) {
-                throw new CatalogSnapshotException(SnapshotFailureKind.TERMINAL, "EVENT_ID_DIGEST_CONFLICT");
-            }
-            return true;
-        }).orElse(false);
-    }
-
-    private boolean hasRejectedRecord(RejectedCatalogRecord rejection) {
-        return rejections.existsById(key(rejection));
-    }
-
-    private void receipt(CatalogSyncStateEntity state, CatalogNotification notification) {
-        if (state.getAppliedVersion() == null || state.getAppliedVersion() < notification.newVersion()) {
-            throw new CatalogSnapshotException(SnapshotFailureKind.TEMPORARY, "NOTIFICATION_NOT_COVERED");
-        }
-        if (!hasProcessedEvent(notification.eventId())) {
-            events.saveAndFlush(new CatalogProcessedEventEntity(digest(notification.eventId()),
-                    notification.eventId(), notification.newVersion(), clock.instant()));
-        }
-    }
-
-    private CatalogSyncStateEntity locked() {
-        return states.lockState().orElseThrow();
-    }
-
-    private static void requireBase(CatalogSyncStateEntity state, long version) {
-        if (!Objects.equals(state.getAppliedVersion(), version)) {
-            throw new CatalogSnapshotException(SnapshotFailureKind.TEMPORARY, "CATALOG_BASE_CHANGED");
-        }
-    }
-
-    private static CatalogDiscontinuityException missingReference() {
-        return new CatalogDiscontinuityException(CatalogRecoveryReason.INVALID_REFERENCES);
-    }
-
-    private static CatalogRejectedRecordKey key(RejectedCatalogRecord value) {
-        return new CatalogRejectedRecordKey(value.topic(), value.partition(), value.offset());
-    }
-
-    private static byte[] digest(String value) {
+    /** Guarda por ID: inserta lo nuevo y actualiza lo existente. El orden respeta las claves foráneas. */
+    private void save(CatalogData data) {
         try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException _) {
-            throw new IllegalStateException("SHA256_NOT_AVAILABLE");
+            categories.saveAllAndFlush(data.categories().stream().map(mapper::toEntity).toList());
+            professionals.saveAllAndFlush(data.professionals().stream().map(mapper::toEntity).toList());
+            schedules.saveAllAndFlush(data.schedules().stream().map(mapper::toEntity).toList());
+            state().setAppliedVersion(data.version());
+        } catch (DataIntegrityViolationException _) {
+            throw new CatalogDiscontinuityException("INVALID_REFERENCES");
         }
     }
 
-    private static <T> T storage(Supplier<T> operation) {
-        try {
-            return operation.get();
-        } catch (CatalogSnapshotException | CatalogDiscontinuityException failure) {
-            throw failure;
-        } catch (RuntimeException failure) {
-            throw CatalogStorageFailureMapper.translate(failure);
-        }
+    @Override
+    @Transactional
+    public void markChecked(long publishedVersion) {
+        var state = state();
+        state.setObservedVersion(publishedVersion);
+        state.setLastCheckedAt(clock.instant());
+        state.setLastError(null);
     }
 
-    private <T> T read(Supplier<T> operation) {
-        return storage(() -> transactions.read(operation));
+    @Override
+    @Transactional
+    public void markFailed(String error) {
+        state().setLastError(error);
     }
 
-    private <T> T write(Supplier<T> operation) {
-        return storage(() -> transactions.write(operation));
-    }
-
-    private void writeVoid(Runnable operation) {
-        write(() -> {
-            operation.run();
-            return null;
-        });
+    private CatalogSyncStateEntity state() {
+        return states.findById(CatalogSyncStateEntity.ID).orElseThrow();
     }
 }

@@ -14,7 +14,6 @@ import org.springframework.test.context.*;
 import org.springframework.test.web.servlet.*;
 import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.mysql.MySQLContainer;
-import com.prog2.catalog.integration.domain.model.IntegrationSession;
 import com.prog2.catalog.security.JwtTestTokens;
 import com.prog2.catalog.synchronization.domain.model.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,7 +97,6 @@ class CatalogSearchHttpTests {
     }
 
     @Test void noCopyAndReadFailureCannotMasqueradeAsEmptyResults() throws Exception {
-        data.guard.requireVerification();
         data.jdbc.update("UPDATE catalog_sync_state SET applied_version = NULL WHERE id = 1");
         for (String path : List.of(SEARCH, CATEGORIES)) {
             problem(user(path), 503, "CATALOG_COPY_UNAVAILABLE");
@@ -113,13 +111,13 @@ class CatalogSearchHttpTests {
     }
 
     @Test void emptyConfirmedCatalogIsQueryableAndPreviousCopiesRemainVisibleWithoutCentralAccess() throws Exception {
-        data.guard.requireVerification();
-        data.sessions.replace(IntegrationSession.failed());
+        data.sessions.clear();
+        data.clock.set(JwtTestTokens.NOW.plusSeconds(61));
         for (String path : List.of(SEARCH, CATEGORIES)) {
             user(path).andExpect(status().isOk()).andExpect(jsonPath("$.catalog.state").value("STALE"))
                     .andExpect(jsonPath("$.catalog.copyAvailable").value(true));
         }
-        data.snapshots.replace(UUID.randomUUID(), new CatalogSnapshot(8, data.clock.instant(), List.of(), List.of(), List.of()));
+        data.repository.replace(new CatalogData(8, List.of(), List.of(), List.of()));
         for (String path : List.of(SEARCH, CATEGORIES)) {
             user(path).andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
                     .andExpect(jsonPath("$.catalog.copyAvailable").value(true));

@@ -1,8 +1,9 @@
 package com.prog2.catalog.synchronization.infrastructure.client.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.List;
 
-/** DTO externo con referencias anulables para distinguir campos ausentes de valores válidos. */
-public record CatalogSnapshotResponse(Long snapshotVersion, String generatedAt,
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record CatalogSnapshotResponse(Long snapshotVersion,
         List<ProfessionalCategoryResponse> professionalCategories,
-        List<ProfessionalResponse> professionals, List<WeeklyScheduleResponse> weeklySchedules) { }
+        List<ProfessionalResponse> professionals, List<WeeklyScheduleResponse> weeklySchedules) {}

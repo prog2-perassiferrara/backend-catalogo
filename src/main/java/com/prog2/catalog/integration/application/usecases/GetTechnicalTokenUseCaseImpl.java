@@ -1,42 +1,30 @@
 package com.prog2.catalog.integration.application.usecases;
 
-import lombok.RequiredArgsConstructor;
+import com.prog2.catalog.integration.domain.model.TechnicalAccess;
+import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
+import com.prog2.catalog.integration.domain.ports.out.CentralIntegrationGateway;
+import com.prog2.catalog.integration.domain.ports.out.IntegrationSessionRepository;
 import java.time.Clock;
-
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import com.prog2.catalog.integration.application.exception.IntegrationUnavailableException;
-import com.prog2.catalog.integration.domain.model.IntegrationSession;
-import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
-import com.prog2.catalog.integration.domain.ports.out.IntegrationSessionRepository;
-
-/**
- * Consulta el acceso técnico existente y descarta la sesión al detectar su vencimiento.
- * Depende del puerto de almacenamiento y de un reloj inyectado para evaluar la vigencia.
- * El adaptador HTTP protegido reutiliza esta comprobación para entregar el token a Turnos.
- */
+/** Reutiliza la sesión vigente. Si falta o venció, inicia una sola aunque la pidan varios a la vez. */
 @Component
 @RequiredArgsConstructor
 public class GetTechnicalTokenUseCaseImpl implements GetTechnicalTokenUseCase {
-
     private final IntegrationSessionRepository sessions;
+    private final CentralIntegrationGateway central;
     private final Clock clock;
 
-
-    /**
-     * {@inheritDoc}
-     *
-     * @throws IntegrationUnavailableException si la sesión no está habilitada o se detecta vencida
-     */
     @Override
-    public String getToken() {
-        IntegrationSession session = sessions.get();
-        if (!session.isUsable(clock.instant())) {
-            if (session.isExpired(clock.instant())) {
-                sessions.replace(IntegrationSession.failed());
-            }
-            throw new IntegrationUnavailableException();
-        }
-        return session.technicalToken();
+    public synchronized String getToken() {
+        return sessions.find().filter(access -> access.isUsable(clock.instant()))
+                .orElseGet(this::authenticate).token();
+    }
+
+    private TechnicalAccess authenticate() {
+        var access = central.authenticate();
+        sessions.save(access);
+        return access;
     }
 }

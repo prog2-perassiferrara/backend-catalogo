@@ -1,132 +1,76 @@
 package com.prog2.catalog.synchronization.application.usecases;
 
-import lombok.RequiredArgsConstructor;
-import java.time.Clock;
-import java.time.Duration;
-import java.util.UUID;
-import com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard;
-
-import com.prog2.catalog.synchronization.domain.enums.*;
-import com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException;
-import com.prog2.catalog.synchronization.domain.model.*;
+import com.prog2.catalog.synchronization.domain.exception.CatalogDiscontinuityException;
+import com.prog2.catalog.synchronization.domain.exception.SynchronizationException;
+import com.prog2.catalog.synchronization.domain.model.CatalogState;
+import com.prog2.catalog.synchronization.domain.model.CatalogVersions;
 import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
-import com.prog2.catalog.synchronization.domain.ports.out.*;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogChangesGateway;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogSnapshotGateway;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogSynchronizationRepository;
+import com.prog2.catalog.synchronization.domain.ports.out.TechnicalAccessGateway;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
 
 /**
- * Coordina una carga completa. El bloqueo cubre el ciclo completo, no mantiene abierta una transacción.
- * Los intentos del ciclo comparten candidato y runId; HTTP y las pausas ocurren fuera de MySQL.
+ * Decide entre incrementos y snapshot. Es synchronized porque la tarea periódica y el listener de Kafka
+ * pueden pedirla a la vez, y la versión local se lee y se avanza de a una sincronización.
  */
+@Slf4j
+@Component
 @RequiredArgsConstructor
 public class SynchronizeCatalogUseCaseImpl implements SynchronizeCatalogUseCase {
+    private final CatalogSynchronizationRepository repository;
+    private final CatalogChangesGateway changes;
     private final CatalogSnapshotGateway snapshots;
-    private final CatalogSnapshotRepository repository;
     private final TechnicalAccessGateway access;
-    private final Clock clock;
-    private final int maxAttempts;
-    private final Duration retryDelay;
-    private final CatalogSynchronizationGuard cycleLock;
 
-    // Entrada de la carga completa. Toma el bloqueo de sincronización y lo libera al terminar.
     @Override
-    public SynchronizationResult synchronize() {
-        if (!cycleLock.trySynchronize()) {
-            return new SynchronizationResult(SynchronizationPhase.BUSY, 0, "SNAPSHOT_BUSY");
-        }
+    public synchronized void synchronize() {
         try {
-            cycleLock.requireVerification();
-            return runCycle(UUID.randomUUID());
-        } finally {
-            cycleLock.endSynchronization();
+            var state = repository.findState();
+            if (state.hasCopy()) update(state);
+            else rebuild("NO_COPY", 0);
+        } catch (SynchronizationException failure) {
+            repository.markFailed(failure.getMessage());
+            throw failure;
         }
     }
 
-    // Ejecuta intentos limitados de una misma carga. Todos comparten un runId y el mismo candidato cuando existe.
-    private SynchronizationResult runCycle(UUID runId) {
-        CatalogSnapshot candidate = null;
-        boolean registered = false;
-        boolean uncertain = false;
-        int attempts = 0;
-        var diagnostic = "SNAPSHOT_INTERRUPTED";
-        var kind = SnapshotFailureKind.TEMPORARY;
-        while (attempts < maxAttempts && !Thread.currentThread().isInterrupted()) {
-            attempts++;
-            try {
-                if (uncertain) {
-                    if (wasApplied(runId)) return applied(attempts);
-                    uncertain = false;
-                }
-                if (!registered) {
-                    repository.beginAttempt(runId, clock.instant());
-                    registered = true;
-                }
-                if (candidate == null) {
-                    candidate = snapshots.fetch(access.getToken());
-                    candidate.validate();
-                }
-                if (Thread.currentThread().isInterrupted()) break;
-                try {
-                    repository.replace(runId, candidate);
-                } catch (CatalogSnapshotException failure) {
-                    uncertain = failure.kind() == SnapshotFailureKind.UNCERTAIN;
-                    throw failure;
-                }
-                return applied(attempts);
-            } catch (CatalogSnapshotException failure) {
-                diagnostic = failure.getMessage();
-                kind = failure.kind();
-                if (kind == SnapshotFailureKind.UNAUTHORIZED) access.invalidate();
-                if (kind != SnapshotFailureKind.TEMPORARY && kind != SnapshotFailureKind.UNCERTAIN) break;
-                if (attempts == maxAttempts) break;
-                if (!pause()) {
-                    diagnostic = "SNAPSHOT_INTERRUPTED";
-                    break;
-                }
-            }
-        }
-        if (uncertain) {
-            try {
-                if (wasApplied(runId)) return applied(attempts);
-                uncertain = false;
-            } catch (CatalogSnapshotException _) {
-                // La relectura falló. El efecto de la escritura sigue sin poder verificarse.
-            }
-        }
-        return finish(runId, uncertain ? SynchronizationPhase.UNVERIFIABLE : SynchronizationPhase.FAILED,
-                attempts, diagnostic, kind);
-    }
-
-    /** El identificador aplicado distingue un commit confirmado de una escritura incierta. */
-    private boolean wasApplied(UUID runId) {
-        return runId.equals(repository.getState().appliedRunId());
-    }
-
-    private boolean pause() {
+    private void update(CatalogState state) {
+        long published = 0;
         try {
-            Thread.sleep(retryDelay);
-            return true;
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-            return false;
+            var versions = changes.findVersions();
+            published = versions.current();
+            applyIncrements(state, versions);
+        } catch (CatalogDiscontinuityException discontinuity) {
+            rebuild(discontinuity.getMessage(), published);
         }
     }
 
-    // Guarda el resultado del ciclo y comprueba si quedó aplicada la carga de este runId.
-    private SynchronizationResult finish(UUID runId, SynchronizationPhase phase, int attempts, String diagnostic,
-            SnapshotFailureKind failureKind) {
-        try {
-            CatalogState state = repository.finishAttempt(runId, phase, diagnostic);
-            if (runId.equals(state.appliedRunId())) {
-                return applied(attempts);
-            }
-        } catch (CatalogSnapshotException _) {
-            return new SynchronizationResult(SynchronizationPhase.UNVERIFIABLE, attempts,
-                    "SNAPSHOT_RESULT_NOT_PERSISTED", SnapshotFailureKind.UNCERTAIN);
+    /** Aplica en orden las versiones que faltan. Si se corta, la próxima vez sigue desde la última guardada. */
+    private void applyIncrements(CatalogState state, CatalogVersions published) {
+        if (!published.canContinueFrom(state.appliedVersion())) {
+            throw new CatalogDiscontinuityException("HISTORY_UNAVAILABLE");
         }
-        return new SynchronizationResult(phase, attempts, diagnostic, failureKind);
+        for (long version = state.appliedVersion() + 1; version <= published.current(); version++) {
+            repository.apply(changes.findChanges(version));
+            log.info("Catalog version {} applied", version);
+        }
+        repository.markChecked(published.current());
     }
 
-    // Devuelve el resultado que el arranque puede usar para iniciar el seguimiento incremental.
-    private static SynchronizationResult applied(int attempts) {
-        return new SynchronizationResult(SynchronizationPhase.SNAPSHOT_APPLIED, attempts, "SNAPSHOT_APPLIED");
+    /**
+     * Reemplaza la copia. Si el snapshot es anterior a lo publicado en Redis, la copia no queda vigente.
+     *
+     * @param published versión publicada en Redis, o 0 si no se conoce
+     */
+    private void rebuild(String reason, long published) {
+        log.info("Rebuilding catalog from snapshot: {}", reason);
+        var snapshot = snapshots.fetch(access.getToken());
+        repository.replace(snapshot);
+        repository.markChecked(Math.max(snapshot.version(), published));
+        log.info("Catalog snapshot {} applied", snapshot.version());
     }
 }

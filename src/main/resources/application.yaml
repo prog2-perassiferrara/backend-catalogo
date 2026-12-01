@@ -5,8 +5,8 @@ spring:
       port: ${CATALOG_REDIS_PORT}
       username: ${CATALOG_REDIS_USERNAME}
       password: ${CATALOG_REDIS_PASSWORD}
-      connect-timeout: ${catalog.operational.redis.connect-timeout-ms}ms
-      timeout: ${catalog.operational.redis.command-timeout-ms}ms
+      connect-timeout: 5s
+      timeout: 5s
       lettuce:
         shutdown-timeout: 1s
   kafka:
@@ -19,14 +19,9 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       properties:
         allow.auto.create.topics: false
-        max.poll.records: 1
-        max.poll.interval.ms: 600000
-        request.timeout.ms: ${CATALOG_KAFKA_TIMEOUT_MS:10000}
-        default.api.timeout.ms: ${CATALOG_KAFKA_TIMEOUT_MS:10000}
-        reconnect.backoff.ms: 1000
-        reconnect.backoff.max.ms: 5000
     listener:
-      ack-mode: manual_immediate
+      # El offset se confirma cuando el listener terminó de procesar el mensaje.
+      ack-mode: record
       poll-timeout: 1s
   autoconfigure:
     exclude:
@@ -62,30 +57,12 @@ spring:
 catalog:
   api-docs:
     enabled: ${API_DOCS_ENABLED:false}
-  operational:
-    integration:
-      max-attempts: ${CATALOG_INTEGRATION_MAX_ATTEMPTS:3}
-      retry-delay-ms: ${CATALOG_INTEGRATION_RETRY_DELAY_MS:5000}
-      connect-timeout-ms: ${CATALOG_INTEGRATION_CONNECT_TIMEOUT_MS:5000}
-      read-timeout-ms: ${CATALOG_INTEGRATION_READ_TIMEOUT_MS:5000}
-      request-timeout-ms: ${CATALOG_INTEGRATION_REQUEST_TIMEOUT_MS:10000}
-    snapshot:
-      max-attempts: ${CATALOG_SNAPSHOT_MAX_ATTEMPTS:3}
-      retry-delay-ms: ${CATALOG_SNAPSHOT_RETRY_DELAY_MS:5000}
-      connect-timeout-ms: ${CATALOG_SNAPSHOT_CONNECT_TIMEOUT_MS:5000}
-      read-timeout-ms: ${CATALOG_SNAPSHOT_READ_TIMEOUT_MS:10000}
-      request-timeout-ms: ${CATALOG_SNAPSHOT_REQUEST_TIMEOUT_MS:20000}
-    incremental:
-      retry-delay-ms: ${CATALOG_INCREMENTAL_RETRY_DELAY_MS:5000}
-      retry-cooldown-ms: ${CATALOG_INCREMENTAL_RETRY_COOLDOWN_MS:30000}
-    redis:
-      connect-timeout-ms: ${CATALOG_REDIS_CONNECT_TIMEOUT_MS:5000}
-      command-timeout-ms: ${CATALOG_REDIS_COMMAND_TIMEOUT_MS:5000}
-      read-timeout-ms: ${CATALOG_REDIS_READ_TIMEOUT_MS:20000}
-    kafka:
-      timeout-ms: ${CATALOG_KAFKA_TIMEOUT_MS:10000}
-    monitor:
-      interval-ms: ${CATALOG_MONITOR_INTERVAL_MS:30000}
+
+app:
+  central:
+    http-timeout: ${CATALOG_HTTP_TIMEOUT:10s}
+  synchronization:
+    interval: ${CATALOG_SYNC_INTERVAL:30s}
 
 springdoc:
   api-docs:

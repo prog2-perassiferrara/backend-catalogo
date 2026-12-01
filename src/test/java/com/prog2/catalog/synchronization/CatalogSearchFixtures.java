@@ -10,14 +10,12 @@ final class CatalogSearchFixtures {
 
     static void install(CatalogQueryTestData data) {
         data.reset();
-        data.snapshots.replace(UUID.randomUUID(), snapshot(7));
-        data.updates.checked(new CatalogPublication(7, 1, data.clock.instant()));
-        data.guard.confirmVerification();
+        data.install(snapshot(7));
     }
 
-    static CatalogSnapshot snapshot(long version) {
+    static CatalogData snapshot(long version) {
         Instant time = SnapshotFixtures.TIME;
-        return new CatalogSnapshot(version, time,
+        return new CatalogData(version,
                 List.of(new ProfessionalCategory(1, "Clínica", null, true, time, time),
                         new ProfessionalCategory(2, "Archivo", null, false, time, time),
                         new ProfessionalCategory(3, "Sin profesionales", null, true, time, time)),

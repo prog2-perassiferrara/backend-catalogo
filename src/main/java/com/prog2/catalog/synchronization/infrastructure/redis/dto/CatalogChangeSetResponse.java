@@ -1,8 +1,11 @@
 package com.prog2.catalog.synchronization.infrastructure.redis.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.List;
 
-/** El contrato publica IDs; no contiene versiones históricas de sus entidades. */
+/** IDs afectados por una versión. */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record CatalogChangeSetResponse(Long version, Changes changes) {
-    public record Changes(List<Long> professionalCategories, List<Long> professionals, List<Long> weeklySchedules) { }
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Changes(List<Long> professionalCategories, List<Long> professionals, List<Long> weeklySchedules) {}
 }

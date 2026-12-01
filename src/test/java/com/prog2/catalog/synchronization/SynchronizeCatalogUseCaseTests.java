@@ -1,287 +1,162 @@
 package com.prog2.catalog.synchronization;
 
-import com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard;
-
-import java.time.Clock;
-import java.time.Duration;
-import java.time.ZoneOffset;
-import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
-
-import com.prog2.catalog.synchronization.application.usecases.SynchronizeCatalogUseCaseImpl;
-import com.prog2.catalog.synchronization.domain.enums.*;
-import com.prog2.catalog.synchronization.domain.exception.CatalogSnapshotException;
-import com.prog2.catalog.synchronization.domain.model.*;
-import com.prog2.catalog.synchronization.domain.ports.out.*;
-
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
+import static com.prog2.catalog.synchronization.SnapshotFixtures.data;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
-@Timeout(15)
+import com.prog2.catalog.synchronization.application.usecases.HandleCatalogUpdatedUseCaseImpl;
+import com.prog2.catalog.synchronization.application.usecases.SynchronizeCatalogUseCaseImpl;
+import com.prog2.catalog.synchronization.domain.exception.CatalogDiscontinuityException;
+import com.prog2.catalog.synchronization.domain.exception.SynchronizationException;
+import com.prog2.catalog.synchronization.domain.model.CatalogState;
+import com.prog2.catalog.synchronization.domain.model.CatalogVersions;
+import com.prog2.catalog.synchronization.domain.ports.in.SynchronizeCatalogUseCase;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogChangesGateway;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogSnapshotGateway;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogSynchronizationRepository;
+import com.prog2.catalog.synchronization.domain.ports.out.ProcessedEventRepository;
+import com.prog2.catalog.synchronization.domain.ports.out.TechnicalAccessGateway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/** Decisión entre incrementos y snapshot, con los puertos sustituidos. */
 class SynchronizeCatalogUseCaseTests {
-    private final CatalogSnapshotGateway gateway = mock(CatalogSnapshotGateway.class);
-    private final CatalogSnapshotRepository repository = mock(CatalogSnapshotRepository.class);
-    private final TechnicalAccessGateway access = mock(TechnicalAccessGateway.class);
-    private final Clock clock = Clock.fixed(SnapshotFixtures.TIME, ZoneOffset.UTC);
-    private final CatalogSnapshot candidate = SnapshotFixtures.snapshot(7, 1);
+    private final CatalogSynchronizationRepository repository = mock();
+    private final CatalogChangesGateway changes = mock();
+    private final CatalogSnapshotGateway snapshots = mock();
+    private final TechnicalAccessGateway access = mock();
+    private final SynchronizeCatalogUseCase useCase =
+            new SynchronizeCatalogUseCaseImpl(repository, changes, snapshots, access);
 
     @BeforeEach
-    void defaults() {
-        when(access.getToken()).thenReturn("fictional-access");
-        doReturn(candidate).when(gateway).fetch("fictional-access");
-        when(repository.getState()).thenReturn(state(null, SynchronizationPhase.NOT_STARTED));
-        when(repository.finishAttempt(any(), any(), anyString())).thenAnswer(invocation ->
-                state(null, invocation.getArgument(1)));
+    void setup() {
+        local(7L);
+        published(10, 4);
+        when(changes.findChanges(anyLong())).thenAnswer(call -> data(call.getArgument(0)));
+        when(access.getToken()).thenReturn("fictional-token");
+        when(snapshots.fetch("fictional-token")).thenReturn(data(10));
     }
 
-    private SynchronizeCatalogUseCaseImpl cycle() {
-        return new SynchronizeCatalogUseCaseImpl(gateway, repository, access, clock, 3, Duration.ZERO, new com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard());
+    private void local(Long version) {
+        when(repository.findState()).thenReturn(new CatalogState(version, version, null, null));
     }
 
-    private static CatalogState state(UUID runId, SynchronizationPhase phase) {
-        return new CatalogState(runId == null ? null : 7L, runId, null, null, runId,
-                phase, SnapshotFixtures.TIME, "FICTIONAL_STATE");
+    private void published(long current, long oldest) {
+        when(changes.findVersions()).thenReturn(new CatalogVersions(current, oldest));
     }
 
-    private static CatalogSnapshotException failure(SnapshotFailureKind kind) {
-        return new CatalogSnapshotException(kind, "FICTIONAL_FAILURE");
-    }
-
-    @Test
-    void retriesTemporaryDownloadThenAppliesWithoutAnotherLogin() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TEMPORARY))
-                .thenReturn(candidate);
-        SynchronizationResult result = cycle().synchronize();
-        assertThat(result.phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        assertThat(result.attempts()).isEqualTo(2);
-        verify(gateway, times(2)).fetch("fictional-access");
-        verify(repository).replace(any(UUID.class), same(candidate));
-        verify(access, never()).invalidate();
+    private void rebuilt() {
+        var order = inOrder(snapshots, repository);
+        order.verify(snapshots).fetch("fictional-token");
+        order.verify(repository).replace(data(10));
+        order.verify(repository).markChecked(10);
     }
 
     @Test
-    void retriesLocalTemporaryFailureWithTheSameCandidateAndRunId() {
-        when(repository.replace(any(), any())).thenThrow(failure(SnapshotFailureKind.TEMPORARY))
-                .thenReturn(state(UUID.randomUUID(), SynchronizationPhase.SNAPSHOT_APPLIED));
-        assertThat(cycle().synchronize().attempts()).isEqualTo(2);
-        verify(gateway).fetch("fictional-access");
-        var ids = org.mockito.ArgumentCaptor.forClass(UUID.class);
-        verify(repository, times(2)).replace(ids.capture(), same(candidate));
-        assertThat(ids.getAllValues().get(0)).isEqualTo(ids.getAllValues().get(1));
+    void withoutACopyItDownloadsTheSnapshot() {
+        local(null);
+        useCase.synchronize();
+        rebuilt();
+        verifyNoInteractions(changes);
     }
 
     @Test
-    void stopsAtThreeTotalAttemptsWithoutPersistingAnUnvalidatedCopy() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TEMPORARY));
-        SynchronizationResult result = cycle().synchronize();
-        assertThat(result.phase()).isEqualTo(SynchronizationPhase.FAILED);
-        assertThat(result.attempts()).isEqualTo(3);
-        verify(gateway, times(3)).fetch("fictional-access");
-        verify(repository, never()).replace(any(), any());
-        verify(repository).finishAttempt(any(), eq(SynchronizationPhase.FAILED), eq("FICTIONAL_FAILURE"));
+    void appliesTheMissingVersionsInOrder() {
+        useCase.synchronize();
+        var order = inOrder(repository);
+        for (long version = 8; version <= 10; version++) order.verify(repository).apply(data(version));
+        order.verify(repository).markChecked(10);
+        verifyNoInteractions(snapshots);
     }
 
     @Test
-    void sharesTheBudgetAcrossDownloadAndStorageRatherThanThreeAttemptsEach() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TEMPORARY))
-                .thenReturn(candidate);
-        when(repository.replace(any(), any())).thenThrow(failure(SnapshotFailureKind.TEMPORARY));
-        assertThat(cycle().synchronize().attempts()).isEqualTo(3);
-        verify(gateway, times(2)).fetch("fictional-access");
-        verify(repository, times(2)).replace(any(), same(candidate));
+    void anUpdatedCopyIsOnlyChecked() {
+        local(10L);
+        useCase.synchronize();
+        verify(repository).markChecked(10);
+        verify(repository, never()).apply(any());
+        verifyNoInteractions(snapshots);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3,10,4", "11,10,4"})
+    void aVersionOutsideTheWindowRequiresASnapshot(long local, long current, long oldest) {
+        local(local);
+        published(current, oldest);
+        useCase.synchronize();
+        rebuilt();
+        verify(repository, never()).apply(any());
     }
 
     @Test
-    void terminatesImmediatelyForInvalidSnapshotOrNonRecoverableStorageFailure() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TERMINAL));
-        assertThat(cycle().synchronize().attempts()).isEqualTo(1);
-        verify(repository, never()).replace(any(), any());
-        doReturn(candidate).when(gateway).fetch("fictional-access");
-        when(repository.replace(any(), any())).thenThrow(failure(SnapshotFailureKind.TERMINAL));
-        assertThat(cycle().synchronize().attempts()).isEqualTo(1);
-        verify(repository).replace(any(), same(candidate));
+    void theOldestAvailableVersionCanStillContinue() {
+        local(4L);
+        useCase.synchronize();
+        verify(repository).apply(data(5));
+        verifyNoInteractions(snapshots);
     }
 
     @Test
-    void doesNotWriteAgainWhileAnUncertainCommitCannotBeVerified() {
-        when(repository.replace(any(), any())).thenThrow(failure(SnapshotFailureKind.UNCERTAIN));
-        when(repository.getState()).thenThrow(failure(SnapshotFailureKind.TEMPORARY));
-        SynchronizationResult result = cycle().synchronize();
-        assertThat(result.phase()).isEqualTo(SynchronizationPhase.UNVERIFIABLE);
-        verify(repository).replace(any(), same(candidate));
-        verify(gateway).fetch("fictional-access");
-        verify(repository, times(3)).getState();
+    void aMissingVersionStopsTheIncrementsAndRequiresASnapshot() {
+        when(changes.findChanges(9)).thenThrow(new CatalogDiscontinuityException("CHANGE_MISSING"));
+        useCase.synchronize();
+        verify(repository).apply(data(8));
+        verify(repository, never()).apply(data(10));
+        rebuilt();
     }
 
     @Test
-    void retriesTheSameCandidateAfterFreshMetadataShowsItWasNotApplied() {
-        when(repository.replace(any(), any())).thenThrow(failure(SnapshotFailureKind.UNCERTAIN))
-                .thenReturn(state(UUID.randomUUID(), SynchronizationPhase.SNAPSHOT_APPLIED));
-        assertThat(cycle().synchronize().phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        verify(repository).getState();
-        verify(repository, times(2)).replace(any(), same(candidate));
-        verify(gateway).fetch("fictional-access");
+    void aSnapshotOlderThanTheOnePublishedIsSavedWithoutBeingCurrent() {
+        when(changes.findChanges(8)).thenThrow(new CatalogDiscontinuityException("CHANGE_MISSING"));
+        when(snapshots.fetch("fictional-token")).thenReturn(data(9));
+        useCase.synchronize();
+        verify(repository).replace(data(9));
+        verify(repository).markChecked(10);
     }
 
     @Test
-    void aConfirmedCommitStopsTheNextAttemptBeforeDownloadingOrWritingAgain() {
-        when(repository.replace(any(), any())).thenAnswer(invocation -> {
-            when(repository.getState()).thenReturn(state(invocation.getArgument(0),
-                    SynchronizationPhase.SNAPSHOT_APPLIED));
-            throw failure(SnapshotFailureKind.UNCERTAIN);
-        });
-        SynchronizationResult result = cycle().synchronize();
-        assertThat(result.phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        assertThat(result.attempts()).isEqualTo(2);
-        verify(repository).getState();
-        verify(repository).replace(any(), same(candidate));
-        verify(gateway).fetch("fictional-access");
-        verify(repository, never()).finishAttempt(any(), any(), any());
+    void redisUnavailableIsAFailureAndNotADiscontinuity() {
+        when(changes.findVersions()).thenThrow(new SynchronizationException("REDIS_UNAVAILABLE"));
+        assertThatThrownBy(useCase::synchronize).hasMessage("REDIS_UNAVAILABLE");
+        verify(repository).markFailed("REDIS_UNAVAILABLE");
+        verify(repository, never()).markChecked(anyLong());
+        verifyNoInteractions(snapshots);
     }
 
     @Test
-    void reconcilesAnUncertainCommitEvenWhenItOccursOnTheFinalAttempt() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TEMPORARY))
-                .thenThrow(failure(SnapshotFailureKind.TEMPORARY)).thenReturn(candidate);
-        when(repository.replace(any(), any())).thenAnswer(invocation -> {
-            when(repository.getState()).thenReturn(state(invocation.getArgument(0),
-                    SynchronizationPhase.SNAPSHOT_APPLIED));
-            throw failure(SnapshotFailureKind.UNCERTAIN);
-        });
-        SynchronizationResult result = cycle().synchronize();
-        assertThat(result.phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        assertThat(result.attempts()).isEqualTo(3);
-        verify(repository).replace(any(), same(candidate));
-        verify(repository, never()).finishAttempt(any(), any(), any());
+    void aFailedSnapshotIsReportedWithoutMarkingTheCopyAsChecked() {
+        local(null);
+        when(snapshots.fetch(any())).thenThrow(new SynchronizationException("SNAPSHOT_HTTP_503"));
+        assertThatThrownBy(useCase::synchronize).hasMessage("SNAPSHOT_HTTP_503");
+        verify(repository).markFailed("SNAPSHOT_HTTP_503");
+        verify(repository, never()).replace(any());
     }
 
     @Test
-    void invalidatesRejectedAccessAndDoesNotRetry() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.UNAUTHORIZED));
-        assertThat(cycle().synchronize().phase()).isEqualTo(SynchronizationPhase.FAILED);
-        verify(access).invalidate();
-        verify(gateway).fetch("fictional-access");
-        verify(repository, never()).replace(any(), any());
+    void anInvalidSnapshotIsAlsoReported() {
+        local(null);
+        doThrow(new CatalogDiscontinuityException("INVALID_REFERENCES")).when(repository).replace(any());
+        assertThatThrownBy(useCase::synchronize).hasMessage("INVALID_REFERENCES");
+        verify(repository).markFailed("INVALID_REFERENCES");
+        verify(snapshots, times(1)).fetch(any());
     }
 
     @Test
-    void reportsUnverifiableIfTheFailureDiagnosticCouldNotBeStored() {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TERMINAL));
-        when(repository.finishAttempt(any(), any(), anyString())).thenThrow(failure(SnapshotFailureKind.TEMPORARY));
-        assertThat(cycle().synchronize().phase()).isEqualTo(SynchronizationPhase.UNVERIFIABLE);
+    void theEventIsRegisteredOnlyAfterSynchronizing() {
+        ProcessedEventRepository events = mock();
+        SynchronizeCatalogUseCase synchronization = mock();
+        var handler = new HandleCatalogUpdatedUseCaseImpl(events, synchronization);
+        doThrow(new SynchronizationException("REDIS_UNAVAILABLE")).doNothing().when(synchronization).synchronize();
+        assertThatThrownBy(() -> handler.handle("event-1", 8)).isInstanceOf(SynchronizationException.class);
+        verify(events, never()).add(any(), anyLong());
+        handler.handle("event-1", 8);
+        verify(events).add("event-1", 8);
+        when(events.exists("event-1")).thenReturn(true);
+        handler.handle("event-1", 8);
+        verify(synchronization, times(2)).synchronize();
     }
-
-    @Test
-    void aTemporaryBeginFailureConsumesBudgetWithoutDownloadingTooEarly() {
-        doThrow(failure(SnapshotFailureKind.TEMPORARY)).doNothing()
-                .when(repository).beginAttempt(any(), any());
-        assertThat(cycle().synchronize().attempts()).isEqualTo(2);
-        verify(repository, times(2)).beginAttempt(any(), eq(SnapshotFixtures.TIME));
-        verify(gateway).fetch("fictional-access");
-    }
-
-    @Test
-    void aNewCycleDoesNotReuseThePreviousCandidateOrExecutionId() {
-        var useCase = cycle();
-        assertThat(useCase.synchronize().phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        assertThat(useCase.synchronize().phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        var ids = org.mockito.ArgumentCaptor.forClass(UUID.class);
-        verify(repository, times(2)).replace(ids.capture(), same(candidate));
-        assertThat(ids.getAllValues()).doesNotHaveDuplicates();
-        verify(gateway, times(2)).fetch("fictional-access");
-        verify(repository, times(2)).beginAttempt(any(), eq(SnapshotFixtures.TIME));
-    }
-
-    @Test
-    void rejectsConcurrentCyclesBeforeTheyDownloadOrModifyMetadata() throws Exception {
-        CountDownLatch downloading = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        when(gateway.fetch("fictional-access")).thenAnswer(invocation -> {
-            downloading.countDown();
-            assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
-            return candidate;
-        });
-        var cycle = cycle();
-        try (var executor = Executors.newSingleThreadExecutor()) {
-            var first = executor.submit(cycle::synchronize);
-            try {
-                assertThat(downloading.await(5, TimeUnit.SECONDS)).isTrue();
-                assertThat(cycle.synchronize().phase()).isEqualTo(SynchronizationPhase.BUSY);
-            } finally {
-                release.countDown();
-            }
-            assertThat(first.get(5, TimeUnit.SECONDS).phase()).isEqualTo(SynchronizationPhase.SNAPSHOT_APPLIED);
-        } finally {
-            release.countDown();
-        }
-        verify(gateway).fetch("fictional-access");
-        verify(repository).beginAttempt(any(), any());
-    }
-
-    @Test
-    void doesNotStartNewWorkOnAnAlreadyInterruptedThread() {
-        Thread.currentThread().interrupt();
-        try {
-            assertThat(cycle().synchronize().phase()).isEqualTo(SynchronizationPhase.FAILED);
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        } finally {
-            Thread.interrupted();
-        }
-        verifyNoInteractions(gateway, access);
-        verify(repository, never()).beginAttempt(any(), any());
-    }
-
-    @Test
-    void cancellationDuringDownloadDoesNotStartTheDatabaseReplacement() {
-        when(gateway.fetch("fictional-access")).thenAnswer(invocation -> {
-            Thread.currentThread().interrupt();
-            return candidate;
-        });
-        try {
-            assertThat(cycle().synchronize().phase()).isEqualTo(SynchronizationPhase.FAILED);
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        } finally {
-            Thread.interrupted();
-        }
-        verify(repository, never()).replace(any(), any());
-    }
-
-    @Test
-    void interruptionStopsTheRetryWaitWithoutStartingAnotherWrite() {
-        when(repository.replace(any(), any())).thenAnswer(invocation -> {
-            Thread.currentThread().interrupt();
-            throw failure(SnapshotFailureKind.TEMPORARY);
-        });
-        var useCase = new SynchronizeCatalogUseCaseImpl(gateway, repository, access, clock, 3, Duration.ofSeconds(5), new com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard());
-        try {
-            SynchronizationResult result = useCase.synchronize();
-            assertThat(result.phase()).isEqualTo(SynchronizationPhase.FAILED);
-            assertThat(result.attempts()).isEqualTo(1);
-            assertThat(result.safeDiagnostic()).isEqualTo("SNAPSHOT_INTERRUPTED");
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        } finally {
-            Thread.interrupted();
-        }
-        verify(repository).replace(any(), same(candidate));
-        verify(gateway).fetch("fictional-access");
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {1, 2, 4})
-    void stopsAtTheConfiguredSnapshotAttemptBudget(int attempts) {
-        when(gateway.fetch("fictional-access")).thenThrow(failure(SnapshotFailureKind.TEMPORARY));
-        var operation = new SynchronizeCatalogUseCaseImpl(gateway, repository, access, clock,
-                attempts, Duration.ZERO, new CatalogSynchronizationGuard());
-        assertThat(operation.synchronize().attempts()).isEqualTo(attempts);
-        verify(gateway, times(attempts)).fetch("fictional-access");
-        verify(repository, never()).replace(any(), any());
-    }
-
 }

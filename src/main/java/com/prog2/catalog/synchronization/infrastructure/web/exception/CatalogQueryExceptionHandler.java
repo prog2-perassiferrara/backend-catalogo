@@ -2,6 +2,8 @@ package com.prog2.catalog.synchronization.infrastructure.web.exception;
 
 import java.net.URI;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -19,6 +21,12 @@ public class CatalogQueryExceptionHandler {
     @ExceptionHandler(CatalogQueryException.class)
     public ResponseEntity<ProblemDetail> queryFailure(CatalogQueryException failure, HttpServletRequest request) {
         return problem(failure.reason(), request);
+    }
+
+    /** @return 503 si no se puede leer la base local */
+    @ExceptionHandler({DataAccessException.class, TransactionException.class})
+    public ResponseEntity<ProblemDetail> unavailable(HttpServletRequest request) {
+        return problem(CatalogQueryFailure.CATALOG_UNAVAILABLE, request);
     }
 
     /** @return 400 tanto para Bean Validation como para conversión numérica inválida o desbordada */

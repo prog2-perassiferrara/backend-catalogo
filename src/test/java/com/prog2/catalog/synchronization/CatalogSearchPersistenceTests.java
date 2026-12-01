@@ -123,7 +123,7 @@ class CatalogSearchPersistenceTests {
         var result = repository.readCategories();
         assertThat(result.content()).extracting(ProfessionalCategory::id).containsExactly(2L, 1L, 3L);
         assertThat(result.content().getFirst().enabled()).isFalse();
-        data.snapshots.replace(UUID.randomUUID(), new CatalogSnapshot(8, data.clock.instant(), List.of(), List.of(), List.of()));
+        data.repository.replace(new CatalogData(8, List.of(), List.of(), List.of()));
         assertThat(repository.search(CatalogSearchFixtures.all(0, 20)).content()).isEmpty();
         assertThat(repository.readCategories().catalog().hasCopy()).isTrue();
         assertThat(repository.readCategories().content()).isEmpty();

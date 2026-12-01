@@ -13,9 +13,7 @@ import org.springframework.test.context.*;
 import org.springframework.test.web.servlet.*;
 import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.mysql.MySQLContainer;
-import com.prog2.catalog.integration.domain.model.IntegrationSession;
 import com.prog2.catalog.security.JwtTestTokens;
-import com.prog2.catalog.synchronization.domain.enums.SynchronizationPhase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -74,15 +72,15 @@ class CatalogQueryHttpTests {
 
     @Test void absenceIsOnlyReportedOnAFreshCopy() throws Exception {
         problem(service("/api/internal/catalog/professionals/999"), 404, "PROFESSIONAL_NOT_FOUND");
-        data.guard.requireVerification();
+        data.clock.set(JwtTestTokens.NOW.plusSeconds(61));
         problem(service("/api/internal/catalog/professionals/999"), 503, "CATALOG_NOT_CURRENT");
     }
 
     @Test void anEmptyConfirmedSnapshotRemainsACopyWithVerifiableAbsence() throws Exception {
-        var empty = new com.prog2.catalog.synchronization.domain.model.CatalogSnapshot(8, data.clock.instant(),
+        var empty = new com.prog2.catalog.synchronization.domain.model.CatalogData(8,
                 List.of(), List.of(), List.of());
-        data.snapshots.replace(UUID.randomUUID(), empty);
-        data.updates.checked(new com.prog2.catalog.synchronization.domain.model.CatalogPublication(8, 1, data.clock.instant()));
+        data.repository.replace(empty);
+        data.repository.markChecked(8);
         service(SERVICE_STATUS).andExpect(status().isOk()).andExpect(jsonPath("$.copyAvailable").value(true));
         problem(service(PROFESSIONAL), 404, "PROFESSIONAL_NOT_FOUND");
     }
@@ -99,11 +97,11 @@ class CatalogQueryHttpTests {
     }
 
     @Test void noCopyAndFunctionalFailureRemainReadableWithoutInventingCurrent() throws Exception {
-        data.guard.requireVerification();
-        data.jdbc.update("UPDATE catalog_sync_state SET applied_version = NULL, observed_version = NULL, phase = 'NOT_STARTED' WHERE id = 1");
+        data.jdbc.update("UPDATE catalog_sync_state SET applied_version = NULL, observed_version = NULL WHERE id = 1");
         user(USER_STATUS).andExpect(status().isOk()).andExpect(jsonPath("$.state").value("NO_COPY"))
                 .andExpect(jsonPath("$.copyAvailable").value(false));
-        data.updates.report(SynchronizationPhase.FAILED, "FICTIONAL_PRIVATE_DIAGNOSTIC");
+        data.reset();
+        data.repository.markFailed("FICTIONAL_PRIVATE_DIAGNOSTIC");
         service(SERVICE_STATUS).andExpect(status().isOk()).andExpect(jsonPath("$.state").value("FAILED"));
         problem(service(PROFESSIONAL), 503, "CATALOG_NOT_CURRENT");
     }
@@ -119,10 +117,10 @@ class CatalogQueryHttpTests {
         assertThat(data.persisted()).isEqualTo(before);
     }
 
-    @Test void unusableSessionAndOldVerificationDoNotEnableTurnos() throws Exception {
-        data.sessions.replace(IntegrationSession.failed());
-        problem(service(PROFESSIONAL), 503, "CATALOG_NOT_CURRENT");
-        user(USER_STATUS).andExpect(status().isOk()).andExpect(jsonPath("$.state").value("STALE"));
+    @Test void theAgendaDependsOnTheCopyAndNotOnTheTechnicalSession() throws Exception {
+        data.sessions.clear();
+        problem(service("/api/internal/catedra/token"), 503, "TECHNICAL_INTEGRATION_UNAVAILABLE");
+        service(PROFESSIONAL).andExpect(status().isOk());
         data.reset();
         data.jdbc.update("UPDATE catalog_sync_state SET last_checked_at = ? WHERE id = 1", JwtTestTokens.NOW.minusSeconds(61));
         problem(service(PROFESSIONAL), 503, "CATALOG_NOT_CURRENT");

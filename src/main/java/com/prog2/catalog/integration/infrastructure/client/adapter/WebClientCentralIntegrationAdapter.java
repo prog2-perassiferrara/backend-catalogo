@@ -1,160 +1,60 @@
 package com.prog2.catalog.integration.infrastructure.client.adapter;
 
-import com.prog2.catalog.infrastructure.client.HttpTransport;
-import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Base64;
-
-import org.springframework.http.MediaType;
-import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientRequestException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-
-import com.prog2.catalog.integration.domain.enums.IntegrationState;
-import com.prog2.catalog.integration.domain.exception.CentralIntegrationException;
-import com.prog2.catalog.integration.domain.model.IntegrationConfiguration;
-import com.prog2.catalog.integration.domain.model.IntegrationSession;
+import com.nimbusds.jwt.JWTParser;
+import com.prog2.catalog.infrastructure.config.IntegrationProperties;
+import com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException;
+import com.prog2.catalog.integration.domain.model.TechnicalAccess;
 import com.prog2.catalog.integration.domain.ports.out.CentralIntegrationGateway;
-import com.prog2.catalog.integration.infrastructure.client.dto.IntegrationResponse;
 import com.prog2.catalog.integration.infrastructure.client.dto.LoginRequest;
 import com.prog2.catalog.integration.infrastructure.client.dto.LoginResponse;
-import com.prog2.catalog.infrastructure.config.IntegrationProperties;
+import java.text.ParseException;
+import java.time.Duration;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
-/**
- * Aplica el patrón Adapter al implementar {@link CentralIntegrationGateway} mediante WebClient.
- * Traduce operaciones de dominio a HTTP/JSON de cátedra y clasifica fallos sin divulgar respuestas.
- * Su uso es síncrono y se ejecuta desde el hilo dedicado a integración; el dominio recibe modelos.
- */
+/** Login técnico por REST. La respuesta trae el JWT y la integración asignada. */
+@Component
+@RequiredArgsConstructor
 public class WebClientCentralIntegrationAdapter implements CentralIntegrationGateway {
-
-    private final WebClient webClient;
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private final WebClient centralClient;
     private final IntegrationProperties properties;
-    private final JsonMapper mapper;
-    private final Duration requestTimeout;
-
-    /**
-     * Configura esperas finitas y desactiva el reintento TCP implícito del cliente.
-     *
-     * @param properties URL e identidad técnica validadas
-     * @param mapper lector de JSON para los DTO externos
-     * @param connectTimeout límite de conexión
-     * @param readTimeout límite de espera de respuesta
-     * @param requestTimeout límite global de la solicitud
-     */
-    public WebClientCentralIntegrationAdapter(IntegrationProperties properties,
-            JsonMapper mapper, Duration connectTimeout, Duration readTimeout, Duration requestTimeout) {
-        this.properties = properties;
-        this.mapper = mapper;
-        this.requestTimeout = requestTimeout;
-        this.webClient = HttpTransport.client(properties.baseUrl(), connectTimeout, readTimeout).build();
-    }
 
     @Override
-    public IntegrationSession authenticate() {
-        HttpPayload payload = exchange(webClient.post().uri("/api/authenticate")
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new LoginRequest(properties.username(), properties.password(), true)));
+    public TechnicalAccess authenticate() {
+        var response = login();
+        var integration = response.integration();
+        if (integration == null || !properties.groupId().equals(integration.groupId())) {
+            throw new IntegrationUnavailableException("INTEGRATION_MISMATCH");
+        }
+        if (!"PROVISIONED".equals(integration.provisioningStatus())) {
+            throw new IntegrationUnavailableException("INTEGRATION_NOT_PROVISIONED");
+        }
+        return toDomain(response.token());
+    }
+
+    private LoginResponse login() {
         try {
-            LoginResponse response = mapper.readValue(payload.body(), LoginResponse.class);
-            IntegrationConfiguration configuration = configuration(response.integration());
-            Instant expiresAt = readExpiration(response.token());
-            return new IntegrationSession(response.token(), expiresAt,
-                    IntegrationState.INITIALIZING, configuration);
-        } catch (CentralIntegrationException failure) {
-            throw failure;
+            return centralClient.post().uri("/api/authenticate")
+                    .bodyValue(new LoginRequest(properties.username(), properties.password(), true))
+                    .retrieve().bodyToMono(LoginResponse.class).blockOptional(TIMEOUT).orElseThrow();
+        } catch (WebClientResponseException rejected) {
+            throw new IntegrationUnavailableException("CENTRAL_HTTP_" + rejected.getStatusCode().value());
         } catch (RuntimeException _) {
-            throw invalidResponse();
+            // Sin causa encadenada: podría contener el cuerpo con el JWT.
+            throw new IntegrationUnavailableException("CENTRAL_UNAVAILABLE");
         }
     }
 
-    @Override
-    public IntegrationConfiguration getCurrentIntegration(String token) {
-        HttpPayload payload = exchange(webClient.get().uri("/api/student/integration")
-                .headers(headers -> headers.setBearerAuth(token)));
+    /** Lee el vencimiento sin verificar la firma: quien valida el JWT técnico es cátedra. */
+    private static TechnicalAccess toDomain(String token) {
         try {
-            return configuration(mapper.readValue(payload.body(), IntegrationResponse.class));
-        } catch (CentralIntegrationException failure) {
-            throw failure;
-        } catch (RuntimeException _) {
-            throw invalidResponse();
-        }
-    }
-
-    private IntegrationConfiguration configuration(IntegrationResponse response) {
-        if (response == null || !properties.groupId().equals(response.groupId())) {
-            throw invalidResponse();
-        }
-        return response.toDomain();
-    }
-
-    /**
-     * Ejecuta una llamada con espera finita. Los fallos de comunicación y HTTP 500/503
-     * permiten reintentar; la integración ausente y los demás rechazos HTTP detienen el ciclo.
-     */
-    private HttpPayload exchange(WebClient.RequestHeadersSpec<?> request) {
-        HttpPayload payload;
-        try {
-            payload = request.exchangeToMono(response -> response.bodyToMono(String.class)
-                    .defaultIfEmpty("")
-                    .map(body -> new HttpPayload(response.statusCode().value(), body)))
-                    .block(requestTimeout);
-        } catch (WebClientRequestException | IllegalStateException _) {
-            throw new CentralIntegrationException(true, "COMMUNICATION_FAILURE");
-        } catch (RuntimeException _) {
-            throw invalidResponse();
-        }
-        if (payload == null) {
-            throw invalidResponse();
-        }
-        if (payload.status() != 200) {
-            String code = HttpTransport.errorCode(mapper, payload.body());
-            if ("STUDENT_INTEGRATION_NOT_FOUND".equals(code)) {
-                throw new CentralIntegrationException(false, "INTEGRATION_NOT_FOUND");
-            }
-            throw new CentralIntegrationException(payload.status() == 500 || payload.status() == 503,
-                    "CENTRAL_HTTP_" + payload.status());
-        }
-        return payload;
-    }
-
-    /**
-     * Lee el vencimiento NumericDate del JWT sin verificar su firma ni asignar uno si falta.
-     * La lectura admite fracciones de segundo; cátedra mantiene la autoridad sobre el token.
-     */
-    private Instant readExpiration(String token) {
-        if (token == null || !token.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")) {
-            throw invalidResponse();
-        }
-        String[] parts = token.split("\\.");
-        JsonNode header = mapper.readTree(Base64.getUrlDecoder().decode(parts[0]));
-        JsonNode claims = mapper.readTree(new String(Base64.getUrlDecoder().decode(parts[1]),
-                StandardCharsets.UTF_8));
-        if (header == null || !header.isObject() || claims == null || !claims.isObject()) {
-            throw invalidResponse();
-        }
-        if (!claims.has("exp")) {
-            return null;
-        }
-        if (!claims.get("exp").isNumber()) {
-            throw invalidResponse();
-        }
-        // Leer NumericDate no verifica firma. La autoridad sobre el token sigue siendo cátedra.
-        BigDecimal seconds = claims.get("exp").decimalValue();
-        return Instant.ofEpochSecond(seconds.toBigInteger().longValueExact(),
-                seconds.remainder(BigDecimal.ONE).movePointRight(9).longValue());
-    }
-
-    private static CentralIntegrationException invalidResponse() {
-        return new CentralIntegrationException(false, "INVALID_CENTRAL_RESPONSE");
-    }
-
-    private record HttpPayload(int status, String body) {
-        @Override
-        public String toString() {
-            return "HttpPayload[status=" + status + "]";
+            var expiration = JWTParser.parse(token).getJWTClaimsSet().getExpirationTime();
+            return new TechnicalAccess(token, expiration == null ? null : expiration.toInstant());
+        } catch (ParseException | RuntimeException _) {
+            throw new IntegrationUnavailableException("INVALID_TECHNICAL_TOKEN");
         }
     }
 }

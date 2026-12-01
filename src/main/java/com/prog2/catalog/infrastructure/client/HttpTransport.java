@@ -4,28 +4,24 @@ import io.netty.channel.ChannelOption;
 import java.net.URI;
 import java.time.Duration;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
-import tools.jackson.databind.json.JsonMapper;
 
-/** Transporte común para REST central, con límite de lectura y sin reintentos implícitos. */
+/** Cliente HTTP con espera acotada y sin reintentos implícitos. */
 public final class HttpTransport {
+    private static final int MAX_BYTES = 8 * 1024 * 1024;
+
     private HttpTransport() {}
 
-    public static WebClient.Builder client(URI baseUrl, Duration connection, Duration read) {
+    public static WebClient client(URI baseUrl, Duration timeout) {
         var transport = HttpClient.create().disableRetry(true)
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connection.toMillis()))
-                .responseTimeout(read);
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(timeout.toMillis()))
+                .responseTimeout(timeout);
         return WebClient.builder().baseUrl(baseUrl.toString())
-                .clientConnector(new ReactorClientHttpConnector(transport));
-    }
-
-    public static String errorCode(JsonMapper mapper, String body) {
-        try {
-            return mapper.readTree(body).path("code").asString("");
-        } catch (RuntimeException _) {
-            // El anexo admite cuerpos sin JSON o sin code.
-            return "";
-        }
+                // Los redirects no se siguen: solo un 2xx es una respuesta válida.
+                .defaultStatusHandler(status -> !status.is2xxSuccessful(), ClientResponse::createException)
+                .clientConnector(new ReactorClientHttpConnector(transport))
+                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(MAX_BYTES)).build();
     }
 }

@@ -31,9 +31,8 @@ de claves, CORS y HTTPS están en [seguridad del README](../README.md#seguridad-
 | `GET /api/internal/catalog/professionals/{professionalId}` | `ProfessionalAgendaResponse`: `professional`, `weeklySchedules`, `catalog`. | 400 `INVALID_PROFESSIONAL_ID`; 404 `PROFESSIONAL_NOT_FOUND`; 503 `CATALOG_NOT_CURRENT` o `CATALOG_UNAVAILABLE`. |
 | `GET /api/internal/catalog/synchronization` | `CatalogStatusResponse`, incluso sin copia o con estado no vigente. | 503 `CATALOG_UNAVAILABLE`. |
 
-El token se consulta de la sesión existente en memoria, sin login ni renovación
-por petición. Si la sesión no es utilizable, se responde 503; la readquisición
-requiere reiniciar Catálogo. [Ciclo técnico](../README.md#acceso-técnico-a-cátedra).
+El token se toma de la sesión en memoria. Si no hay una vigente, Catálogo inicia otra. Si
+no lo consigue, responde 503. [Ciclo técnico](../README.md#acceso-técnico-a-cátedra).
 
 La consulta de profesional exige ID positivo representable como `long` y una copia
 vigente. Ausencia solo significa 404 después de comprobar esa vigencia; deshabilitado
@@ -53,12 +52,10 @@ de semana de lunes a domingo, hora inicial e ID. Las horas son locales `HH:mm:ss
 las marcas de estado son instantes UTC. Versiones y última comprobación pueden ser
 nulas cuando se desconocen.
 
-`state` admite `NO_COPY`, `CURRENT`, `SYNCHRONIZING`, `RECOVERING`, `STALE`, `FAILED`
-y `UNVERIFIABLE`. `copyAvailable` solo acredita copia confirmada, incluida una vacía.
-`CURRENT` exige comprobación de esta ejecución, hasta 60 s inclusive, versiones
-iguales y acceso técnico utilizable. Durante exclusividad la agenda devuelve 503;
-el GET de estado puede informar `SYNCHRONIZING`. No se expone el diagnóstico privado
-de sincronización. [Reglas y ejemplo JSON](../README.md#consultar-profesional-agenda-y-estado).
+`state` admite `NO_COPY`, `CURRENT`, `STALE` y `FAILED`. `copyAvailable` solo acredita
+copia confirmada, incluida una vacía. `CURRENT` exige versiones iguales, comprobación de
+hasta 60 s inclusive y último intento correcto. No se expone el código del último error.
+[Reglas y ejemplo JSON](../README.md#consultar-profesional-agenda-y-estado).
 
 Turnos usa estos contratos por HTTP y su propio JWT de servicio; no comparte
 entidades, repositorios ni credenciales SQL con Catálogo. Calcula disponibilidad
@@ -106,14 +103,13 @@ Los DTO y las anotaciones del código alimentan ese contrato ejecutable.
 
 ## Contratos externos con cátedra
 
-Fuente normativa externa: `INTEGRATION_REFERENCE-v2.md`, secciones 2 a 7, 13 a 16
-y 18. El documento identifica el protocolo como v1; su nombre de archivo no cambia
-la versión del protocolo. No se incluye una copia del anexo en este repositorio.
+Fuente normativa: anexo de integración, secciones 2 a 7, 13 a 16
+y 18. El documento identifica el protocolo como v1.
 
 | Transporte | Uso de Catálogo |
 | --- | --- |
-| REST con JWT técnico | `POST /api/authenticate` devuelve JWT y configuración; `GET /api/student/integration` consulta la asignación; `GET /api/synchronization/snapshot` entrega `snapshotVersion`, `generatedAt`, `professionalCategories`, `professionals`, `weeklySchedules`. |
-| Redis asignado | Bajo el namespace recibido: hash `metadata`, claves `current-version`, `oldest-available-version`, `changes:{version}` y hashes `professional-categories`, `professionals`, `weekly-schedules`. Cambios contienen IDs; hashes contienen valores actuales y bajas lógicas. No es la base de búsquedas por petición. |
+| REST con JWT técnico | `POST /api/authenticate` devuelve JWT y configuración, de la que se comprueban grupo y aprovisionamiento; `GET /api/synchronization/snapshot` entrega `snapshotVersion`, `generatedAt`, `professionalCategories`, `professionals`, `weeklySchedules`. |
+| Redis asignado | Bajo el namespace recibido: hash `metadata` (`currentVersion` y `oldestAvailableVersion`), claves `changes:{version}` y hashes `professional-categories`, `professionals`, `weekly-schedules`. Cambios contienen IDs; hashes contienen valores actuales y bajas lógicas. No es la base de búsquedas por petición. |
 | Kafka asignado | Topic `kafkaCatalogTopic` y grupo recibidos en `integration`; evento `CatalogUpdated` con `eventId`, `eventType`, `schemaVersion=1`, `newVersion`, `occurredAt`, `source`; key contractual `newVersion` como texto. Entrega al menos una vez, campos adicionales compatibles ignorados. |
 
 El registro inicial de la cuenta técnica es manual. Los hosts, credenciales y

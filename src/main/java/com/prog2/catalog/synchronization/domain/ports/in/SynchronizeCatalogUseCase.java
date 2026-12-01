@@ -1,14 +1,12 @@
 package com.prog2.catalog.synchronization.domain.ports.in;
 
-import com.prog2.catalog.synchronization.domain.model.SynchronizationResult;
-
-/** Entrada de carga completa reutilizable por el arranque y la futura recuperación. */
+/** Pone al día la copia local con la versión publicada. */
 public interface SynchronizeCatalogUseCase {
     /**
-     * Descarga y aplica una copia, con tres intentos totales y exclusión de ciclos concurrentes.
-     * Reutiliza la copia validada en reintentos locales; reconcilia escrituras inciertas antes de repetir.
+     * Usa incrementos si puede continuar desde la versión local, o un snapshot en otro caso.
      *
-     * @return resultado seguro del ciclo; BUSY si ya se ejecuta otro
+     * @throws com.prog2.catalog.synchronization.domain.exception.SynchronizationException si no pudo
+     *     terminar. La copia anterior se conserva y el error queda informado en el estado
      */
-    SynchronizationResult synchronize();
+    void synchronize();
 }

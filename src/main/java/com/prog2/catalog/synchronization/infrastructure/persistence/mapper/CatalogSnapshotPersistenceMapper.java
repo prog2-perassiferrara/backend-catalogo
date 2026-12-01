@@ -1,6 +1,5 @@
 package com.prog2.catalog.synchronization.infrastructure.persistence.mapper;
 
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.infrastructure.persistence.entity.*;
@@ -42,13 +41,7 @@ public class CatalogSnapshotPersistenceMapper {
     }
 
     public CatalogState toDomain(CatalogSyncStateEntity value) {
-        return new CatalogState(value.getAppliedVersion(), uuid(value.getAppliedRunId()),
-                value.getGeneratedAt(), value.getAppliedAt(), uuid(value.getLastRunId()),
-                value.getPhase(), value.getAttemptedAt(), value.getSafeDiagnostic(),
-                value.getObservedVersion(), value.getLastCheckedAt());
-    }
-
-    private static UUID uuid(String value) {
-        return value == null ? null : UUID.fromString(value);
+        return new CatalogState(value.getAppliedVersion(), value.getObservedVersion(),
+                value.getLastCheckedAt(), value.getLastError());
     }
 }

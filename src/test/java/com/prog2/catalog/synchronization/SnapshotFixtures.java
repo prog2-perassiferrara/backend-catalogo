@@ -1,39 +1,58 @@
 package com.prog2.catalog.synchronization;
 
-import java.time.*;
+import com.prog2.catalog.synchronization.domain.model.CatalogData;
+import com.prog2.catalog.synchronization.domain.model.Professional;
+import com.prog2.catalog.synchronization.domain.model.ProfessionalCategory;
+import com.prog2.catalog.synchronization.domain.model.WeeklySchedule;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalTime;
 import java.util.List;
-import com.prog2.catalog.synchronization.domain.model.*;
 
-/** Datos exclusivamente ficticios, compartidos por pruebas de contrato y persistencia. */
+/** Datos ficticios compartidos por las pruebas de sincronización. */
 public final class SnapshotFixtures {
     public static final Instant TIME = Instant.parse("2026-09-10T13:44:59.123456Z");
-    private SnapshotFixtures() { }
 
-    public static CatalogSnapshot snapshot(long version, long id) {
-        return new CatalogSnapshot(version, TIME,
-                List.of(new ProfessionalCategory(id, "Fictional category", null, false, TIME, TIME)),
-                List.of(new Professional(id + 100, id, "Fictional", "Professional", false, TIME, TIME)),
-                List.of(new WeeklySchedule(id + 200, id + 100, DayOfWeek.MONDAY,
+    private SnapshotFixtures() {}
+
+    static CatalogData data(long version) {
+        return new CatalogData(version,
+                List.of(new ProfessionalCategory(1, "Fictional category", null, false, TIME, TIME)),
+                List.of(new Professional(101, 1, "Version " + version, "Professional", false, TIME, TIME)),
+                List.of(new WeeklySchedule(201, 101, DayOfWeek.MONDAY,
                         LocalTime.of(9, 0), LocalTime.of(12, 0), 30, true, TIME, TIME)));
+    }
+
+    static String category() {
+        return """
+            {"id":1,"name":"Fictional category","description":null,"enabled":false,"additionalField":true,
+             "createdAt":"2026-09-10T13:44:59.123456Z","updatedAt":"2026-09-10T13:44:59.123456Z"}""";
+    }
+
+    static String professional(long categoryId, String firstName) {
+        return """
+            {"id":101,"categoryId":%d,"firstName":"%s","lastName":"Professional","enabled":false,
+             "createdAt":"2026-09-10T13:44:59.123456Z","updatedAt":"2026-09-10T13:44:59.123456Z"}"""
+                .formatted(categoryId, firstName);
+    }
+
+    static String schedule() {
+        return """
+            {"id":201,"professionalId":101,"dayOfWeek":"MONDAY","startTime":"09:00","endTime":"12:00:00",
+             "slotDurationMinutes":30,"enabled":true,
+             "createdAt":"2026-09-10T13:44:59.123456Z","updatedAt":"2026-09-10T13:44:59.123456Z"}""";
     }
 
     public static String json(long version) {
         return """
-                {"snapshotVersion":%d,"generatedAt":"2026-09-10T13:44:59.123456Z","additionalField":true,
-                 "professionalCategories":[{"id":1,"name":"Fictional category","description":null,
-                    "enabled":false,"createdAt":"2026-09-10T13:44:59.123456Z","updatedAt":"2026-09-10T13:44:59.123456Z"}],
-                 "professionals":[{"id":101,"categoryId":1,"firstName":"Fictional","lastName":"Professional",
-                    "enabled":false,"createdAt":"2026-09-10T13:44:59.123456Z","updatedAt":"2026-09-10T13:44:59.123456Z"}],
-                 "weeklySchedules":[{"id":201,"professionalId":101,"dayOfWeek":"MONDAY","startTime":"09:00",
-                    "endTime":"12:00:00","slotDurationMinutes":30,"enabled":true,
-                    "createdAt":"2026-09-10T13:44:59.123456Z","updatedAt":"2026-09-10T13:44:59.123456Z"}]}
-                """.formatted(version);
+            {"snapshotVersion":%d,"generatedAt":"2026-09-10T13:44:59Z","additionalField":true,
+             "professionalCategories":[%s],"professionals":[%s],"weeklySchedules":[%s]}"""
+                .formatted(version, category(), professional(1, "Snapshot " + version), schedule());
     }
 
-    public static String emptyJson(long version) {
+    static String emptyJson(long version) {
         return """
-                {"snapshotVersion":%d,"generatedAt":"2026-09-10T13:44:59Z",
-                 "professionalCategories":[],"professionals":[],"weeklySchedules":[]}
-                """.formatted(version);
+            {"snapshotVersion":%d,"professionalCategories":[],"professionals":[],"weeklySchedules":[]}"""
+                .formatted(version);
     }
 }

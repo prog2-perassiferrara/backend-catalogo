@@ -1,5 +1,11 @@
 package com.prog2.catalog.synchronization.infrastructure.client.dto;
 
-/** Representación JSON del horario; las horas todavía no tienen una zona horaria. */
-public record WeeklyScheduleResponse(Long id, Long professionalId, String dayOfWeek, String startTime,
-        String endTime, Integer slotDurationMinutes, Boolean enabled, String createdAt, String updatedAt) { }
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalTime;
+
+/** Las horas son locales de atención. LocalTime acepta HH:mm y HH:mm:ss. */
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record WeeklyScheduleResponse(Long id, Long professionalId, DayOfWeek dayOfWeek, LocalTime startTime,
+        LocalTime endTime, Integer slotDurationMinutes, Boolean enabled, Instant createdAt, Instant updatedAt) {}

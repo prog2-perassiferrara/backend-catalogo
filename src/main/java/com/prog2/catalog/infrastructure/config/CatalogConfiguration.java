@@ -1,58 +1,50 @@
 package com.prog2.catalog.infrastructure.config;
 
+import com.prog2.catalog.infrastructure.client.HttpTransport;
+import com.prog2.catalog.synchronization.infrastructure.messaging.CatalogUpdatedListener;
 import java.time.Clock;
-import java.util.concurrent.Executors;
-
-import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.util.backoff.FixedBackOff;
+import org.springframework.web.reactive.function.client.WebClient;
 
-import com.prog2.catalog.infrastructure.startup.CatalogStartupRunner;
-import com.prog2.catalog.infrastructure.startup.CatalogSynchronizationMonitor;
-import com.prog2.catalog.integration.domain.ports.in.InitializeIntegrationUseCase;
-import com.prog2.catalog.integration.domain.ports.in.InvalidateTechnicalAccessUseCase;
-
-/**
- * Proporciona las propiedades locales de cátedra y el reloj UTC compartidos por el backend.
- * La sesión técnica y el cableado específico de cada slice permanecen en su infraestructura.
- */
+/** Objetos de librerías y configuración compartida. Las clases propias se descubren con @Component. */
 @Configuration(proxyBeanMethods = false)
+@EnableScheduling
 public class CatalogConfiguration {
-
-    /**
-     * Adelanta la validación para impedir abrir conexiones con configuración local inválida.
-     * El bean de propiedades se construye después para inyectarlo en los componentes.
-     */
-    @Bean
-    static BeanFactoryPostProcessor requiredIntegrationSettings(Environment environment) {
-        return beanFactory -> {
-            IntegrationProperties.from(environment);
-            CatalogOperationalProperties.from(environment);
-        };
-    }
-
     @Bean
     IntegrationProperties integrationProperties(Environment environment) {
         return IntegrationProperties.from(environment);
     }
 
     @Bean
-    CatalogOperationalProperties catalogOperationalProperties(Environment environment) {
-        return CatalogOperationalProperties.from(environment);
-    }
-
-    @Bean
-    Clock integrationClock() {
+    Clock clock() {
         return Clock.systemUTC();
     }
 
-    @Bean(destroyMethod = "close")
-    CatalogStartupRunner catalogStartupRunner(InitializeIntegrationUseCase initialize,
-            InvalidateTechnicalAccessUseCase invalidation,
-            CatalogSynchronizationMonitor monitoring, CatalogOperationalProperties operational) {
-        return new CatalogStartupRunner(initialize, invalidation,
-                Executors.newSingleThreadExecutor(Thread.ofPlatform().name("catalog-integration").factory()),
-                operational.integration().maxAttempts(), operational.integration().retryDelay(), monitoring::start);
+    @Bean
+    WebClient centralClient(IntegrationProperties properties,
+            @Value("${app.central.http-timeout}") Duration timeout) {
+        return HttpTransport.client(properties.baseUrl(), timeout);
+    }
+
+    /**
+     * Si un aviso no se puede procesar, se reintenta tres veces y después se detiene el listener sin
+     * confirmar el offset. La tarea periódica lo inicia otra vez y Kafka repite la entrega.
+     */
+    @Bean
+    DefaultErrorHandler catalogKafkaErrorHandler(KafkaListenerEndpointRegistry listeners) {
+        var handler = new DefaultErrorHandler((_, _) ->
+                listeners.getListenerContainer(CatalogUpdatedListener.ID).stop(() -> {}),
+                new FixedBackOff(1000, 3));
+        handler.setAckAfterHandle(false);
+        handler.setCommitRecovered(false);
+        return handler;
     }
 }

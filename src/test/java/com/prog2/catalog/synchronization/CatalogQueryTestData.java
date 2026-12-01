@@ -1,31 +1,27 @@
 package com.prog2.catalog.synchronization;
 
+import com.prog2.catalog.integration.domain.model.TechnicalAccess;
+import com.prog2.catalog.synchronization.domain.model.CatalogData;
+import com.prog2.catalog.synchronization.domain.ports.out.CatalogSynchronizationRepository;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
-import com.prog2.catalog.integration.domain.enums.*;
-import com.prog2.catalog.integration.domain.model.*;
 import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemoryIntegrationSessionAdapter;
 import com.prog2.catalog.security.JwtTestTokens;
-import com.prog2.catalog.synchronization.application.service.CatalogSynchronizationGuard;
 import com.prog2.catalog.synchronization.domain.model.*;
 import com.prog2.catalog.synchronization.domain.ports.out.*;
 
 /** Datos ficticios compartidos: prepara y observa SQL/sesión reales sin sustituir los casos de consulta. */
 class CatalogQueryTestData {
-    final CatalogSnapshotRepository snapshots;
-    final CatalogUpdateRepository updates;
-    final CatalogSynchronizationGuard guard;
+    final CatalogSynchronizationRepository repository;
     final CatalogQueryTestConfiguration.QueryClock clock;
     final InMemoryIntegrationSessionAdapter sessions;
     final JdbcTemplate jdbc;
 
-    CatalogQueryTestData(CatalogSnapshotRepository snapshots, CatalogUpdateRepository updates,
-            CatalogSynchronizationGuard guard, CatalogQueryTestConfiguration.QueryClock clock,
-            InMemoryIntegrationSessionAdapter sessions, JdbcTemplate jdbc) {
-        this.snapshots = snapshots;
-        this.updates = updates;
-        this.guard = guard;
+    CatalogQueryTestData(CatalogSynchronizationRepository repository,
+            CatalogQueryTestConfiguration.QueryClock clock, InMemoryIntegrationSessionAdapter sessions,
+            JdbcTemplate jdbc) {
+        this.repository = repository;
         this.clock = clock;
         this.sessions = sessions;
         this.jdbc = jdbc;
@@ -33,22 +29,18 @@ class CatalogQueryTestData {
 
     void reset() {
         clock.set(JwtTestTokens.NOW);
-        guard.requireVerification();
-        jdbc.update("DELETE FROM catalog_processed_event");
-        jdbc.update("DELETE FROM catalog_rejected_record");
-        jdbc.update("UPDATE catalog_sync_state SET applied_version = NULL WHERE id = 1");
-        snapshots.replace(UUID.randomUUID(), snapshot(7, "Fictional", 30));
-        updates.checked(new CatalogPublication(7, 1, clock.instant()));
-        guard.confirmVerification();
-        sessions.replace(new IntegrationSession("fictional-central-access", JwtTestTokens.NOW.plusSeconds(3600),
-                IntegrationState.READY, new IntegrationConfiguration("fictional-group", ProvisioningStatus.PROVISIONED,
-                "redis.invalid", 6379, "fictional-user", "fictional-password", "fictional:namespace",
-                "kafka.invalid:9092", "fictional-consumer", "fictional-topic")));
+        install(snapshot(7, "Fictional", 30));
+        sessions.save(new TechnicalAccess("fictional-central-access", JwtTestTokens.NOW.plusSeconds(3600)));
     }
 
-    static CatalogSnapshot snapshot(long version, String name, int duration) {
+    void install(CatalogData data) {
+        repository.replace(data);
+        repository.markChecked(data.version());
+    }
+
+    static CatalogData snapshot(long version, String name, int duration) {
         Instant time = SnapshotFixtures.TIME;
-        return new CatalogSnapshot(version, time,
+        return new CatalogData(version,
                 List.of(new ProfessionalCategory(1, "Fictional category", null, true, time, time)),
                 List.of(new Professional(101, 1, name, "Professional", false, time, time),
                         new Professional(102, 1, "Empty", "Agenda", true, time, time)),
@@ -68,7 +60,6 @@ class CatalogQueryTestData {
                 jdbc.queryForList("SELECT * FROM professional_category ORDER BY id"),
                 jdbc.queryForList("SELECT * FROM professional ORDER BY id"),
                 jdbc.queryForList("SELECT * FROM weekly_schedule ORDER BY id"),
-                jdbc.queryForList("SELECT * FROM catalog_processed_event"),
-                jdbc.queryForList("SELECT * FROM catalog_rejected_record"));
+                jdbc.queryForList("SELECT * FROM processed_event"));
     }
 }

@@ -10,8 +10,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.List;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterAll;
@@ -38,14 +36,6 @@ import org.testcontainers.mysql.MySQLContainer;
 import com.prog2.catalog.integration.TechnicalIntegrationTestServer;
 import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
 import com.prog2.catalog.security.JwtTestTokens;
-import com.prog2.catalog.infrastructure.config.CatalogRemoteClients;
-import com.prog2.catalog.synchronization.domain.enums.CatalogRecoveryReason;
-import com.prog2.catalog.synchronization.domain.enums.SynchronizationPhase;
-import com.prog2.catalog.synchronization.domain.exception.CatalogDiscontinuityException;
-import com.prog2.catalog.synchronization.domain.model.CatalogChangesBatch;
-import com.prog2.catalog.synchronization.domain.model.CatalogPublication;
-import com.prog2.catalog.synchronization.infrastructure.redis.adapter.RedisCatalogChangesAdapter;
-import com.prog2.catalog.synchronization.domain.ports.out.CatalogSnapshotRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -54,8 +44,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ExtendWith(OutputCaptureExtension.class)
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@org.springframework.test.context.bean.override.mockito.MockitoBean(
-        types = {CatalogRemoteClients.class, RedisCatalogChangesAdapter.class})
 class CatalogApplicationTests {
 
     private static final String TEST_PASSWORD = "fictional-test-password";
@@ -115,7 +103,7 @@ class CatalogApplicationTests {
         CENTRAL.awaitRequest();
         // Esperar una condición observable, sin adivinar cuánto demora el arranque asíncrono.
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
-                .ignoreExceptionsInstanceOf(com.prog2.catalog.integration.application.exception.IntegrationUnavailableException.class)
+                .ignoreExceptionsInstanceOf(com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException.class)
                 .untilAsserted(() ->
                 assertThat(technicalTokens.getToken()).isEqualTo(TechnicalIntegrationTestServer.TOKEN));
         // El primer snapshot también carga clientes/mappers; 5 s no es su plazo contractual.
@@ -149,66 +137,6 @@ class CatalogApplicationTests {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '1' AND success = 1",
                 Integer.class)).isEqualTo(1);
-    }
-
-    @Test
-    @Timeout(30)
-    void eachRestartChecksTheConfirmedCopyWithoutDownloadingAnotherSnapshot() throws Exception {
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                assertThat(jdbc.queryForObject("SELECT applied_version FROM catalog_sync_state WHERE id = 1",
-                        Long.class)).isEqualTo(7L));
-        UUID previous = UUID.fromString(jdbc.queryForObject(
-                "SELECT applied_run_id FROM catalog_sync_state WHERE id = 1", String.class));
-        try (var central = new TechnicalIntegrationTestServer(TechnicalIntegrationTestServer.login(
-                TechnicalIntegrationTestServer.TOKEN, "PROVISIONED"))) {
-            Map<String, String> settings = validSettings();
-            settings.put("CATEDRA_BASE_URL", central.baseUrl().toString());
-            settings.put("server.port", "0");
-            for (int restart = 0; restart < 2; restart++) {
-                java.util.concurrent.ScheduledExecutorService scheduler;
-                try (var context = application(WebApplicationType.SERVLET).run(arguments(settings))) {
-                    scheduler = context.getBean("catalogCheckScheduler", java.util.concurrent.ScheduledExecutorService.class);
-                    var repository = context.getBean(CatalogSnapshotRepository.class);
-                    org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
-                        var state = repository.getState();
-                        var redis = context.getBean(RedisCatalogChangesAdapter.class);
-                        org.mockito.Mockito.verify(redis, org.mockito.Mockito.atLeastOnce()).readSince(7L);
-                        assertThat(state.phase()).isEqualTo(SynchronizationPhase.CURRENT);
-                        assertThat(state.appliedRunId()).isEqualTo(previous);
-                    });
-                }
-                assertThat(scheduler.isShutdown()).isTrue();
-            }
-            assertThat(central.requests()).extracting(TechnicalIntegrationTestServer.Request::path)
-                    .containsExactly("/api/authenticate", "/api/authenticate");
-        }
-    }
-
-    @Test
-    @Timeout(30)
-    void rejectedSnapshotTokenClosesTechnicalAccessButPreservesThePreviousCopy() throws Exception {
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                assertThat(jdbc.queryForObject("SELECT applied_version FROM catalog_sync_state WHERE id = 1",
-                        Long.class)).isEqualTo(7L));
-        try (var central = new TechnicalIntegrationTestServer()) {
-            central.respond(200, TechnicalIntegrationTestServer.login(TechnicalIntegrationTestServer.TOKEN, "PROVISIONED"));
-            central.respond(401, "{}");
-            Map<String, String> settings = validSettings();
-            settings.put("CATEDRA_BASE_URL", central.baseUrl().toString());
-            settings.put("server.port", "0");
-            try (var context = application(WebApplicationType.SERVLET, true).run(arguments(settings))) {
-                var repository = context.getBean(CatalogSnapshotRepository.class);
-                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                        assertThat(repository.getState().phase()).isEqualTo(SynchronizationPhase.FAILED));
-                assertThat(repository.getState().appliedVersion()).isEqualTo(7L);
-                GetTechnicalTokenUseCase tokens = context.getBean(GetTechnicalTokenUseCase.class);
-                assertThatThrownBy(tokens::getToken)
-                        .isInstanceOf(com.prog2.catalog.integration.application.exception.IntegrationUnavailableException.class);
-                assertThat(context.isActive()).isTrue();
-                assertThat(central.requests()).extracting(TechnicalIntegrationTestServer.Request::path)
-                        .containsExactly("/api/authenticate", "/api/synchronization/snapshot");
-            }
-        }
     }
 
     @Test
@@ -298,7 +226,7 @@ class CatalogApplicationTests {
                     assertThat(response.body()).isEqualTo("{\"status\":\"UP\"}");
                 }
                 assertThatThrownBy(context.getBean(GetTechnicalTokenUseCase.class)::getToken)
-                        .isInstanceOf(com.prog2.catalog.integration.application.exception.IntegrationUnavailableException.class);
+                        .isInstanceOf(com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException.class);
             }
         }
         assertThat(output).doesNotContain(TEST_PASSWORD, TechnicalIntegrationTestServer.PASSWORD,
@@ -357,10 +285,6 @@ class CatalogApplicationTests {
     }
 
     private static SpringApplication application(WebApplicationType type) {
-        return application(type, false);
-    }
-
-    private static SpringApplication application(WebApplicationType type, boolean discontinuity) {
         SpringApplication application = new SpringApplication(CatalogApplication.class);
         application.setWebApplicationType(type);
         StandardEnvironment environment = new StandardEnvironment();
@@ -368,20 +292,6 @@ class CatalogApplicationTests {
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         application.setEnvironment(environment);
-        // Mantener el monitor real y controlar solo las fronteras de Redis y Kafka.
-        application.addInitializers(context -> context.addBeanFactoryPostProcessor(factory -> {
-            var changes = org.mockito.Mockito.mock(RedisCatalogChangesAdapter.class);
-            org.mockito.Mockito.when(changes.readSince(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(call -> {
-                if (discontinuity) {
-                    throw new CatalogDiscontinuityException(CatalogRecoveryReason.CHANGE_MISSING);
-                }
-                long version = call.getArgument(0);
-                return new CatalogChangesBatch(version, new CatalogPublication(version, version, Instant.now()),
-                        List.of(), List.of(), List.of());
-            });
-            factory.registerSingleton("catalogChangesGateway", changes);
-            factory.registerSingleton("catalogRemoteClients", org.mockito.Mockito.mock(CatalogRemoteClients.class));
-        }));
         return application;
     }
 

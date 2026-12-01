@@ -1,6 +1,13 @@
 package com.prog2.catalog.synchronization.domain.enums;
 
-/** Estado funcional derivado para consumidores; no reemplaza la fase persistida de sincronización. */
+/** Estado de la copia local que se informa a Turnos y a Android. */
 public enum CatalogAvailability {
-    NO_COPY, CURRENT, SYNCHRONIZING, RECOVERING, STALE, FAILED, UNVERIFIABLE
+    /** Todavía no hay una copia confirmada. */
+    NO_COPY,
+    /** Coincide con la versión publicada según una comprobación reciente. */
+    CURRENT,
+    /** Hay copia, pero su vigencia no está comprobada. */
+    STALE,
+    /** Hay copia y falló el último intento de sincronizar. */
+    FAILED
 }
