@@ -1,6 +1,7 @@
 package com.prog2.catalog.synchronization.infrastructure.persistence.entity;
 
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
 import lombok.Getter;
 import java.time.Instant;
@@ -14,12 +15,12 @@ import jakarta.persistence.Table;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 
-import com.prog2.catalog.synchronization.domain.model.WeeklySchedule;
 
 /** Fila de la réplica local. El ID y los tiempos proceden de cátedra, sin generación local. */
 @Entity
 @Table(name = "weekly_schedule")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor
 public class WeeklyScheduleEntity {
     @Id
     @Column(name = "id", nullable = false)
@@ -57,19 +58,6 @@ public class WeeklyScheduleEntity {
     @Column(name = "updated_at", nullable = false)
     @Getter
     private Instant updatedAt;
-
-    /** Copia un horario completo, evitando intercambiar los nueve valores al construir la fila. */
-    public WeeklyScheduleEntity(WeeklySchedule schedule) {
-        this.id = schedule.id();
-        this.professionalId = schedule.professionalId();
-        this.dayOfWeek = schedule.dayOfWeek();
-        this.startTime = schedule.startTime();
-        this.endTime = schedule.endTime();
-        this.slotDurationMinutes = schedule.slotDurationMinutes();
-        this.enabled = schedule.enabled();
-        this.createdAt = schedule.createdAt();
-        this.updatedAt = schedule.updatedAt();
-    }
 
     public boolean getEnabled() {
         return enabled;

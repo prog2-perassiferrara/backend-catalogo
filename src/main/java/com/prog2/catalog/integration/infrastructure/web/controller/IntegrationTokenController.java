@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException;
 import com.prog2.catalog.integration.domain.ports.in.GetTechnicalTokenUseCase;
+import com.prog2.catalog.integration.infrastructure.web.mapper.TechnicalTokenDtoMapper;
 import com.prog2.catalog.integration.infrastructure.web.dto.TechnicalTokenResponse;
 
 /**
@@ -36,6 +37,7 @@ import com.prog2.catalog.integration.infrastructure.web.dto.TechnicalTokenRespon
 public class IntegrationTokenController {
 
     private final GetTechnicalTokenUseCase getTechnicalToken;
+    private final TechnicalTokenDtoMapper mapper;
 
 
     /**
@@ -53,7 +55,7 @@ public class IntegrationTokenController {
                     schema = @Schema(ref = PROBLEM_SCHEMA)))
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<TechnicalTokenResponse> getToken() {
-        return noCache(HttpStatus.OK).body(new TechnicalTokenResponse(getTechnicalToken.getToken()));
+        return noCache(HttpStatus.OK).body(mapper.toResponse(getTechnicalToken.getToken()));
     }
 
     /** @return 503 estable, sin copiar la excepción ni revelar credenciales o causas internas */

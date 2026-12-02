@@ -58,11 +58,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import com.prog2.catalog.integration.infrastructure.web.mapper.TechnicalTokenDtoMapper;
 
 /** Prueba firma, filtros y adaptador HTTP reales; el spy solo observa la consulta de sesión. */
 @WebMvcTest(controllers = IntegrationTokenController.class)
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
-@Import({SecurityConfiguration.class, GetTechnicalTokenUseCaseImpl.class,
+@Import({SecurityConfiguration.class, GetTechnicalTokenUseCaseImpl.class, TechnicalTokenDtoMapper.class,
         InMemoryIntegrationSessionAdapter.class, SecurityHttpTests.Fixtures.class,
         SecurityHttpTests.UserProbeController.class})
 @ExtendWith(OutputCaptureExtension.class)

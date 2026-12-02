@@ -23,6 +23,7 @@ import com.prog2.catalog.synchronization.infrastructure.web.exception.CatalogQue
 import com.prog2.catalog.synchronization.infrastructure.web.mapper.CatalogQueryDtoMapper;
 import com.prog2.catalog.synchronization.infrastructure.web.mapper.CatalogSearchDtoMapper;
 import com.prog2.catalog.security.JwtTestTokens;
+import com.prog2.catalog.integration.infrastructure.web.mapper.TechnicalTokenDtoMapper;
 
 /** Contexto real de consultas, SQL, seguridad y sesión en memoria, sin runners ni clientes centrales. */
 @Configuration(proxyBeanMethods = false)
@@ -32,7 +33,7 @@ import com.prog2.catalog.security.JwtTestTokens;
 @EnableJpaRepositories(basePackageClasses = JpaCatalogSyncStateRepository.class)
 @Import({JpaCatalogSynchronizationAdapter.class, JpaCatalogQueryAdapter.class,
         CatalogSnapshotPersistenceMapper.class, InMemoryIntegrationSessionAdapter.class,
-        GetTechnicalTokenUseCaseImpl.class, IntegrationTokenController.class,
+        GetTechnicalTokenUseCaseImpl.class, TechnicalTokenDtoMapper.class, IntegrationTokenController.class,
         SearchProfessionalsUseCaseImpl.class, GetProfessionalCategoriesUseCaseImpl.class,
         GetProfessionalAgendaUseCaseImpl.class, GetCatalogStatusUseCaseImpl.class,
         SecurityConfiguration.class, CatalogQueryController.class, CatalogQueryDtoMapper.class,

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import com.prog2.catalog.integration.infrastructure.client.mapper.TechnicalAccessMapper;
 
 /** Sesión técnica contra un servidor ficticio. */
 @Timeout(20)
@@ -45,7 +46,7 @@ class TechnicalAccessTests {
         var properties = new IntegrationProperties(
                 central.baseUrl(), "test-user", TechnicalIntegrationTestServer.PASSWORD, "test-group");
         var gateway = new WebClientCentralIntegrationAdapter(
-                HttpTransport.client(central.baseUrl(), Duration.ofMillis(500)), properties);
+                HttpTransport.client(central.baseUrl(), Duration.ofMillis(500)), properties, new TechnicalAccessMapper());
         return new GetTechnicalTokenUseCaseImpl(sessions, gateway, Clock.fixed(now, ZoneOffset.UTC));
     }
 
