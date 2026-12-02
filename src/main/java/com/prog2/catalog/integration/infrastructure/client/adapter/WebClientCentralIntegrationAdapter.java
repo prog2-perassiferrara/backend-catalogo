@@ -1,13 +1,11 @@
 package com.prog2.catalog.integration.infrastructure.client.adapter;
 
-import com.nimbusds.jwt.JWTParser;
 import com.prog2.catalog.infrastructure.config.IntegrationProperties;
 import com.prog2.catalog.integration.domain.exception.IntegrationUnavailableException;
 import com.prog2.catalog.integration.domain.model.TechnicalAccess;
 import com.prog2.catalog.integration.domain.ports.out.CentralIntegrationGateway;
 import com.prog2.catalog.integration.infrastructure.client.dto.LoginRequest;
 import com.prog2.catalog.integration.infrastructure.client.dto.LoginResponse;
-import java.text.ParseException;
 import java.time.Duration;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
