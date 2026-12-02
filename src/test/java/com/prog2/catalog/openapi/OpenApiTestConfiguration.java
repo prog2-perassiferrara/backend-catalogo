@@ -25,13 +25,14 @@ import com.prog2.catalog.synchronization.infrastructure.web.mapper.CatalogQueryD
 import com.prog2.catalog.synchronization.infrastructure.web.mapper.CatalogSearchDtoMapper;
 
 import static org.mockito.Mockito.mock;
+import com.prog2.catalog.integration.infrastructure.web.mapper.TechnicalTokenDtoMapper;
 
 /** Generador, MVC y seguridad reales; los puertos permiten detectar llamadas de negocio indebidas. */
 @Configuration(proxyBeanMethods = false)
 @Profile("openapi-test")
 @EnableAutoConfiguration(exclude = {DataSourceAutoConfiguration.class, HibernateJpaAutoConfiguration.class,
         FlywayAutoConfiguration.class})
-@Import({OpenApiConfiguration.class, SecurityConfiguration.class, IntegrationTokenController.class,
+@Import({OpenApiConfiguration.class, SecurityConfiguration.class, IntegrationTokenController.class, TechnicalTokenDtoMapper.class,
         CatalogQueryController.class, CatalogSearchController.class, CatalogQueryExceptionHandler.class,
         CatalogQueryDtoMapper.class, CatalogSearchDtoMapper.class})
 class OpenApiTestConfiguration {

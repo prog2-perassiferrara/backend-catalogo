@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
+import com.prog2.catalog.integration.infrastructure.client.mapper.TechnicalAccessMapper;
 
 /** Login técnico por REST. La respuesta trae el JWT y la integración asignada. */
 @Component
@@ -21,6 +22,7 @@ public class WebClientCentralIntegrationAdapter implements CentralIntegrationGat
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private final WebClient centralClient;
     private final IntegrationProperties properties;
+    private final TechnicalAccessMapper mapper;
 
     @Override
     public TechnicalAccess authenticate() {
@@ -32,7 +34,7 @@ public class WebClientCentralIntegrationAdapter implements CentralIntegrationGat
         if (!"PROVISIONED".equals(integration.provisioningStatus())) {
             throw new IntegrationUnavailableException("INTEGRATION_NOT_PROVISIONED");
         }
-        return toDomain(response.token());
+        return mapper.toDomain(response.token());
     }
 
     private LoginResponse login() {
@@ -45,16 +47,6 @@ public class WebClientCentralIntegrationAdapter implements CentralIntegrationGat
         } catch (RuntimeException _) {
             // Sin causa encadenada: podría contener el cuerpo con el JWT.
             throw new IntegrationUnavailableException("CENTRAL_UNAVAILABLE");
-        }
-    }
-
-    /** Lee el vencimiento sin verificar la firma: quien valida el JWT técnico es cátedra. */
-    private static TechnicalAccess toDomain(String token) {
-        try {
-            var expiration = JWTParser.parse(token).getJWTClaimsSet().getExpirationTime();
-            return new TechnicalAccess(token, expiration == null ? null : expiration.toInstant());
-        } catch (ParseException | RuntimeException _) {
-            throw new IntegrationUnavailableException("INVALID_TECHNICAL_TOKEN");
         }
     }
 }
