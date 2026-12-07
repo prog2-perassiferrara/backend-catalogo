@@ -25,7 +25,8 @@ public class CatalogUpdatedListener {
 
     @KafkaListener(id = ID, idIsGroup = false, topics = "${CATALOG_KAFKA_TOPIC}")
     public void onMessage(ConsumerRecord<String, String> message) {
-        parse(message.value()).filter(CatalogUpdatedResponse::isValid).ifPresentOrElse(
+        parse(message.value()).filter(CatalogUpdatedResponse::isValid)
+                .ifPresentOrElse(
                 event -> updates.handle(event.eventId(), event.newVersion()),
                 () -> log.warn("Invalid catalog event discarded, offset {}", message.offset()));
     }

@@ -41,7 +41,7 @@ public class CatalogQueryController {
                     schema = @Schema(ref = PROBLEM_SCHEMA)))
     @GetMapping(path = "/api/internal/catalog/professionals/{professionalId}", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProfessionalAgendaResponse> getProfessionalAgenda(@PathVariable("professionalId") @Positive long professionalId) {
-        return noCache(mapper.toResponse(agendas.get(professionalId)));
+        return ResponseEntity.ok(mapper.toResponse(agendas.get(professionalId)));
     }
 
     /** @return estado funcional detallado, incluso sin copia o con sincronización fallida */
@@ -54,7 +54,7 @@ public class CatalogQueryController {
                     schema = @Schema(ref = PROBLEM_SCHEMA)))
     @GetMapping(path = "/api/internal/catalog/synchronization", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CatalogStatusResponse> getServiceStatus() {
-        return noCache(mapper.toResponse(statuses.get()));
+        return ResponseEntity.ok(mapper.toResponse(statuses.get()));
     }
 
     /** @return resumen para usuarios autorizados, sin credenciales ni diagnósticos técnicos */
@@ -67,10 +67,6 @@ public class CatalogQueryController {
                     schema = @Schema(ref = PROBLEM_SCHEMA)))
     @GetMapping(path = "/api/catalog/synchronization", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CatalogStatusSummaryResponse> getUserStatus() {
-        return noCache(mapper.toSummary(statuses.get()));
-    }
-
-    private static <T> ResponseEntity<T> noCache(T body) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
+        return ResponseEntity.ok(mapper.toSummary(statuses.get()));
     }
 }

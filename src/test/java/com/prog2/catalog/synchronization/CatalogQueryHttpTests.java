@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.*;
 import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.mysql.MySQLContainer;
 import com.prog2.catalog.security.JwtTestTokens;
+import static org.hamcrest.Matchers.containsString;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -59,7 +60,7 @@ class CatalogQueryHttpTests {
                 .andExpect(jsonPath("$.catalog.appliedVersion").value(7))
                 .andExpect(jsonPath("$.catalog.observedVersion").value(7))
                 .andExpect(jsonPath("$.catalog.lastCheckedAt").value(JwtTestTokens.NOW.toString()))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")));
         service("/api/internal/catalog/professionals/102").andExpect(status().isOk())
                 .andExpect(jsonPath("$.weeklySchedules").isEmpty());
     }
@@ -171,7 +172,7 @@ class CatalogQueryHttpTests {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value(code)).andExpect(jsonPath("$.status").value(status))
                 .andExpect(jsonPath("$.type").value("about:blank"))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("fictional-secret", "fictional_unavailable_state", "fictional-password", "SQLException", "idToken");

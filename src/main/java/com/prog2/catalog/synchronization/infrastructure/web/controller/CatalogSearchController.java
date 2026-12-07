@@ -43,7 +43,7 @@ public class CatalogSearchController {
     @GetMapping(path = "/api/catalog/professionals", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProfessionalSearchResponse> search(
             @Valid @ParameterObject @ModelAttribute ProfessionalSearchRequest request) {
-        return noCache(mapper.toResponse(search.search(mapper.toCriteria(request))));
+        return ResponseEntity.ok(mapper.toResponse(search.search(mapper.toCriteria(request))));
     }
 
     /**
@@ -57,10 +57,6 @@ public class CatalogSearchController {
     @ApiResponse(responseCode = "503", description = "CATALOG_COPY_UNAVAILABLE o CATALOG_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
     @GetMapping(path = "/api/catalog/categories", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProfessionalCategoriesResponse> categories() {
-        return noCache(mapper.toResponse(categories.get()));
-    }
-
-    private static <T> ResponseEntity<T> noCache(T body) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
+        return ResponseEntity.ok(mapper.toResponse(categories.get()));
     }
 }
