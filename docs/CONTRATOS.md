@@ -92,7 +92,7 @@ si no puede leer metadata. También aplican 401/403 anteriores.
 Errores en `application/problem+json`, con `type`, `title`, `status` y `code`;
 las consultas incluyen `instance` con la ruta sin query. No se copian excepciones,
 credenciales o valores recibidos. Interpretar HTTP y `code`, no texto de diagnóstico.
-Las consultas usan `Cache-Control: no-store`; token y errores de seguridad añaden
+Spring Security agrega a todas las respuestas `Cache-Control` con `no-store` y
 `Pragma: no-cache`.
 
 `GET /actuator/health` es público y devuelve solo salud técnica. OpenAPI está

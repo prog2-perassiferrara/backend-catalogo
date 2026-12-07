@@ -51,6 +51,7 @@ import com.prog2.catalog.integration.infrastructure.persistence.adapter.InMemory
 import com.prog2.catalog.integration.infrastructure.web.controller.IntegrationTokenController;
 import com.prog2.catalog.integration.infrastructure.web.dto.TechnicalTokenResponse;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -183,7 +184,7 @@ class SecurityHttpTests {
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(content().json("{\"idToken\":\"" + CENTRAL_TOKEN + "\"}"))
                 .andExpect(jsonPath("$.redisPassword").doesNotExist())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
         assertThat(new TechnicalTokenResponse(CENTRAL_TOKEN).toString()).doesNotContain(CENTRAL_TOKEN);
@@ -315,7 +316,7 @@ class SecurityHttpTests {
                 .andExpect(jsonPath("$.code").value(code))
                 .andExpect(jsonPath("$.detail").doesNotExist())
                 .andExpect(jsonPath("$.idToken").doesNotExist())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"));
     }
 

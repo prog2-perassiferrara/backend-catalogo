@@ -124,7 +124,7 @@ class CatalogApplicationTests {
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(response.body()).isEqualTo("{\"idToken\":\"" + TechnicalIntegrationTestServer.TOKEN + "\"}");
-            assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
         }
         assertThat(CENTRAL.requests()).hasSize(2);
     }

@@ -11,7 +11,6 @@ import static com.prog2.catalog.infrastructure.config.OpenApiConfiguration.FORBI
 
 import java.net.URI;
 
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -55,7 +54,7 @@ public class IntegrationTokenController {
                     schema = @Schema(ref = PROBLEM_SCHEMA)))
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<TechnicalTokenResponse> getToken() {
-        return noCache(HttpStatus.OK).body(mapper.toResponse(getTechnicalToken.getToken()));
+        return ResponseEntity.ok(mapper.toResponse(getTechnicalToken.getToken()));
     }
 
     /** @return 503 estable, sin copiar la excepción ni revelar credenciales o causas internas */
@@ -64,11 +63,7 @@ public class IntegrationTokenController {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
         problem.setType(URI.create("about:blank"));
         problem.setProperty("code", "TECHNICAL_INTEGRATION_UNAVAILABLE");
-        return noCache(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
-    }
-
-    private static ResponseEntity.BodyBuilder noCache(HttpStatus status) {
-        return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header(HttpHeaders.PRAGMA, "no-cache");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
     }
 }

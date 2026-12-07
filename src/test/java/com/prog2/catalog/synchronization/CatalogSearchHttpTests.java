@@ -16,6 +16,7 @@ import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.mysql.MySQLContainer;
 import com.prog2.catalog.security.JwtTestTokens;
 import com.prog2.catalog.synchronization.domain.model.*;
+import static org.hamcrest.Matchers.containsString;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -57,7 +58,7 @@ class CatalogSearchHttpTests {
                 .andExpect(jsonPath("$.catalog.state").value("CURRENT"))
                 .andExpect(jsonPath("$.catalog.copyAvailable").value(true))
                 .andExpect(jsonPath("$.catalog.appliedVersion").doesNotExist())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")));
         user(CATEGORIES).andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(3))
                 .andExpect(jsonPath("$.content[0].id").value(2))
@@ -152,7 +153,7 @@ class CatalogSearchHttpTests {
     private static void problem(ResultActions action, int status, String code) throws Exception {
         String body = action.andExpect(status().is(status))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(jsonPath("$.code").value(code))
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("fictional-central-access", "fictional-search-password",

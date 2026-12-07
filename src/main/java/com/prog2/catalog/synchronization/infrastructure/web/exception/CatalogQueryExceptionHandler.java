@@ -51,7 +51,6 @@ public class CatalogQueryExceptionHandler {
         detail.setType(URI.create("about:blank"));
         detail.setProperty("code", reason.name());
         detail.setInstance(URI.create(request.getRequestURI()));
-        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .header(HttpHeaders.CACHE_CONTROL, "no-store").body(detail);
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(detail);
     }
 }

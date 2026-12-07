@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.List;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record CatalogSnapshotResponse(Long snapshotVersion,
+public record CatalogSnapshotResponse(
+        Long snapshotVersion,
         List<ProfessionalCategoryResponse> professionalCategories,
-        List<ProfessionalResponse> professionals, List<WeeklyScheduleResponse> weeklySchedules) {}
+        List<ProfessionalResponse> professionals,
+        List<WeeklyScheduleResponse> weeklySchedules) {}
