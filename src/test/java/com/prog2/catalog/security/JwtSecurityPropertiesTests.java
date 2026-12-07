@@ -75,12 +75,6 @@ class JwtSecurityPropertiesTests {
         assertThat(properties.allowedOrigins()).containsExactly("https://app.test", "http://localhost:3000");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"*", "https://*.test", "invalid", "ftp://app.test", "https://app.test/",
-            "https://app.test/path", "https://app.test?token=fictional-secret",
-            "https://user:fictional-secret@app.test", "https://app.test#fragment",
-            "http://app.test:99999", "http://app.test:0", "https://app.test,", "https://app.test,,https://other.test"})
-
     private static MockEnvironment environment() {
         return new MockEnvironment().withProperty("JWT_PUBLIC_KEY_PATH", JwtTestTokens.PUBLIC_KEY_PATH.toString());
     }

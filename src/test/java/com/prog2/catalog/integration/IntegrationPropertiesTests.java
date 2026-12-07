@@ -36,12 +36,6 @@ class IntegrationPropertiesTests {
                 .hasMessageNotContaining(TechnicalIntegrationTestServer.PASSWORD);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"invalid-url", "https://central.test/%zz", "ftp://central.test",
-            "https://user:fictional-secret@central.test",
-            "https://central.test?token=fictional-secret", "https://central.test#fragment",
-            "http://central.test:99999"})
-
     @Test
     void readsTheFourSettingsAndRedactsThem() {
         var properties = IntegrationProperties.from(validEnvironment());
