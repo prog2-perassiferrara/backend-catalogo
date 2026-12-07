@@ -44,18 +44,18 @@ cp .env.example .env
 | `DB_PORT` | Puerto local de MySQL; por defecto 3306. |
 | `APP_PORT` | Puerto local del backend; por defecto 8080. |
 | `MYSQL_ROOT_PASSWORD` | Contraseña obligatoria para inicializar MySQL, solo usada por su contenedor. |
-| `CATEDRA_BASE_URL` | URL base REST de cátedra, HTTP/HTTPS, sin credenciales, query ni fragmento. |
+| `CATEDRA_BASE_URL` | URL base REST de cátedra. |
 | `CATEDRA_USERNAME` | Usuario de la cuenta técnica registrada manualmente (1 a 254 caracteres). |
 | `CATEDRA_PASSWORD` | Contraseña técnica (4 a 100 caracteres). |
-| `CATEDRA_GROUP_ID` | Identificador normalizado asignado a la cuenta, de 3 a 100 caracteres. |
+| `CATEDRA_GROUP_ID` | Identificador asignado a la cuenta por cátedra. |
 | `KAFKA_BOOTSTRAP_SERVERS` | Brokers indicados en `kafkaBootstrapServers` de la asignación. |
 | `KAFKA_CONSUMER_GROUP` | Grupo indicado en `kafkaConsumerGroupId`. |
 | `CATALOG_KAFKA_TOPIC` | Topic indicado en `kafkaCatalogTopic`. |
 | `CATALOG_REDIS_HOST`, `CATALOG_REDIS_PORT` | Host y puerto indicados en `redisHost` y `redisPort`. |
 | `CATALOG_REDIS_USERNAME`, `CATALOG_REDIS_PASSWORD` | Credenciales indicadas en `redisUsername` y `redisPassword`. |
 | `CATALOG_REDIS_NAMESPACE` | Namespace de lectura indicado en `redisReadNamespace`. |
-| `JWT_PUBLIC_KEY_PATH` | Ruta del host al archivo PEM X.509 de pública RSA de Turnos, obligatoria, de al menos 2048 bits. Compose la monta como solo lectura. |
-| `CORS_ALLOWED_ORIGINS` | Opcional: orígenes HTTP/HTTPS separados por comas, sin rutas, comodines ni credenciales. Vacío por defecto. |
+| `JWT_PUBLIC_KEY_PATH` | Ruta del host al archivo PEM X.509 de pública RSA de Turnos, obligatoria. Compose la monta como solo lectura. |
+| `CORS_ALLOWED_ORIGINS` | Opcional: orígenes HTTP/HTTPS separados por comas; listar orígenes concretos, sin `*`. Vacío por defecto. |
 
 `.env` no se versiona ni se incorpora al contexto de build Docker.
 La cuenta técnica de cátedra es distinta de los usuarios finales. Sus credenciales
@@ -211,7 +211,7 @@ En `.env`, definir `JWT_PUBLIC_KEY_PATH` con la **ruta absoluta a `public.pem`**
 La pública debe ser legible por el usuario del contenedor (UID 10001); no es secreta.
 La privada permanece restringida al emisor y nunca se monta en Catálogo.
 Compose monta la pública en `/run/keys/public.pem`, sin crearla si falta;
-el backend rechaza claves privadas, PEM inválidos y RSA menores a 2048 bits.
+el backend no arranca si el archivo falta o no es una pública RSA en PEM.
 Los archivos locales `keys/`, `*.pem` y `*.key` están excluidos de Git y del build Docker.
 
 ### Contrato de los JWT propios
@@ -258,8 +258,8 @@ La seguridad es stateless: no hay cookies de autenticación, sesión HTTP ni log
 de formulario. CSRF está desactivado para bearer explícito en cabecera; revisar
 esa decisión si se incorporan cookies. CORS no sustituye autenticación:
 Android nativo y Turnos no necesitan habilitar un origen web. Para clientes web,
-configurar orígenes explícitos; se permiten GET/OPTIONS y Authorization/Content-Type,
-sin credenciales de navegador ni comodines.
+configurar orígenes explícitos, sin `*`; se permiten GET/OPTIONS y Authorization/Content-Type,
+sin credenciales de navegador.
 
 HTTP se admite únicamente en desarrollo local y red privada de Compose.
 Exponer estos contratos fuera de ese entorno requiere **HTTPS**; este proyecto
